@@ -41,6 +41,11 @@ class UserProfile(models.Model):
     email_reminders = models.BooleanField(default=True, help_text="Receive daily reminders to log expenses.")
     # One spending limit for the whole month (0 = none; then the category budgets add up).
     monthly_budget = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    # The app's Home layout (tiles, cards, top card, lock), as the app saves it. Kept so a
+    # reinstall or a new phone shows the same Home. The app owns the format. Stored as JSON text
+    # (not JSONField) so it works on SQLite builds without the JSON1 extension.
+    home_layout = models.TextField(blank=True, default="")
+    home_layout_updated = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def get_currency_symbol(self):
