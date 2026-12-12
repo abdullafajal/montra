@@ -52,6 +52,9 @@ urlpatterns = [
     path("budgets/overall/", views.OverallBudgetAPIView.as_view(), name="budget_overall"),
     path("budgets/<int:pk>/", views.BudgetDetailAPIView.as_view(), name="budget_detail"),
 
+    # Home layout (kept so a reinstall shows the same Home)
+    path("home-layout/", views.HomeLayoutAPIView.as_view(), name="home_layout"),
+
     # Savings
     path("savings/", views.SavingsListAPIView.as_view(), name="savings_list"),
     path("savings/<int:pk>/", views.SavingsDetailAPIView.as_view(), name="savings_detail"),

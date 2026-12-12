@@ -1274,6 +1274,42 @@ class OverallBudgetAPIView(View):
 
 
 @method_decorator(csrf_exempt, name="dispatch")
+class HomeLayoutAPIView(View):
+    """GET/PUT /api/home-layout/ — the app's Home layout, so it comes back after a reinstall.
+
+    GET  -> {"layout": {...} | null, "updated_at": iso | null}
+    PUT  {"layout": {...}} -> the same. The app owns the format; only its size is checked.
+    """
+
+    MAX_BYTES = 64 * 1024
+
+    def _out(self, profile):
+        return JsonResponse({
+            "layout": profile.home_layout,
+            "updated_at": profile.home_layout_updated.isoformat() if profile.home_layout_updated else None,
+        })
+
+    @method_decorator(api_login_required)
+    def get(self, request):
+        profile, _ = UserProfile.objects.get_or_create(user=request.api_user)
+        return self._out(profile)
+
+    @method_decorator(api_login_required)
+    def put(self, request):
+        data = parse_json_body(request)
+        layout = data.get("layout")
+        if not isinstance(layout, dict):
+            return JsonResponse({"error": "Send the layout as an object."}, status=400)
+        if len(json.dumps(layout)) > self.MAX_BYTES:
+            return JsonResponse({"error": "The layout is too big."}, status=400)
+        profile, _ = UserProfile.objects.get_or_create(user=request.api_user)
+        profile.home_layout = layout
+        profile.home_layout_updated = timezone.now()
+        profile.save(update_fields=["home_layout", "home_layout_updated"])
+        return self._out(profile)
+
+
+@method_decorator(csrf_exempt, name="dispatch")
 class BudgetDetailAPIView(View):
     """DELETE /api/budgets/<id>/"""
 
