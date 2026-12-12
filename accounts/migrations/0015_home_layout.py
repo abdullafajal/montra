@@ -13,7 +13,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="userprofile",
             name="home_layout",
-            field=models.JSONField(blank=True, null=True),
+            field=models.TextField(blank=True, default=""),
         ),
         migrations.AddField(
             model_name="userprofile",

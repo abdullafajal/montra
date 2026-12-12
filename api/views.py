@@ -1284,8 +1284,12 @@ class HomeLayoutAPIView(View):
     MAX_BYTES = 64 * 1024
 
     def _out(self, profile):
+        try:
+            layout = json.loads(profile.home_layout) if profile.home_layout else None
+        except ValueError:
+            layout = None
         return JsonResponse({
-            "layout": profile.home_layout,
+            "layout": layout,
             "updated_at": profile.home_layout_updated.isoformat() if profile.home_layout_updated else None,
         })
 
@@ -1300,10 +1304,11 @@ class HomeLayoutAPIView(View):
         layout = data.get("layout")
         if not isinstance(layout, dict):
             return JsonResponse({"error": "Send the layout as an object."}, status=400)
-        if len(json.dumps(layout)) > self.MAX_BYTES:
+        text = json.dumps(layout, separators=(",", ":"))
+        if len(text) > self.MAX_BYTES:
             return JsonResponse({"error": "The layout is too big."}, status=400)
         profile, _ = UserProfile.objects.get_or_create(user=request.api_user)
-        profile.home_layout = layout
+        profile.home_layout = text
         profile.home_layout_updated = timezone.now()
         profile.save(update_fields=["home_layout", "home_layout_updated"])
         return self._out(profile)
