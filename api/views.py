@@ -67,7 +67,38 @@ def _transaction_to_dict(txn, currency_symbol="₹"):
         "payment_method": txn.payment_method,
         "payment_method_display": txn.get_payment_method_display(),
         "notes": txn.notes,
+        "latitude": txn.latitude,
+        "longitude": txn.longitude,
+        "place": txn.place,
     }
+
+
+def _place_from(data, txn=None):
+    """Reads latitude, longitude and place from an API body onto [txn] (or a dict).
+
+    Only keys that are present change anything; a null latitude or longitude clears the
+    place. Out-of-range or unreadable numbers are ignored, never an error, so an entry is
+    never lost over its place.
+    """
+    out = {}
+    if "latitude" in data or "longitude" in data:
+        lat, lng = data.get("latitude"), data.get("longitude")
+        try:
+            lat = None if lat is None else round(float(lat), 5)
+            lng = None if lng is None else round(float(lng), 5)
+        except (TypeError, ValueError):
+            lat = lng = None
+        if lat is None or lng is None or not (-90 <= lat <= 90) or not (-180 <= lng <= 180):
+            lat = lng = None
+        out["latitude"], out["longitude"] = lat, lng
+        if lat is None:
+            out["place"] = ""
+    if "place" in data and out.get("latitude", 0) is not None:
+        out["place"] = str(data.get("place") or "").strip()[:120]
+    if txn is not None:
+        for k, v in out.items():
+            setattr(txn, k, v)
+    return out
 
 
 def _saving_goal_to_dict(g):
@@ -983,6 +1014,7 @@ class TransactionListAPIView(View):
             date=_parse_api_datetime(data.get("date")),
             payment_method=data.get("payment_method", "cash"),
             notes=data.get("notes", ""),
+            **_place_from(data),
         )
 
         profile, _ = UserProfile.objects.get_or_create(user=user)
@@ -1042,6 +1074,7 @@ class TransactionDetailAPIView(View):
             txn.payment_method = data["payment_method"]
         if "notes" in data:
             txn.notes = data["notes"]
+        _place_from(data, txn)
 
         txn.save()
         profile, _ = UserProfile.objects.get_or_create(user=request.api_user)

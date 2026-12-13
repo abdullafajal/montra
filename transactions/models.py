@@ -60,6 +60,10 @@ class Transaction(models.Model):
     date = models.DateTimeField(default=timezone.now)
     payment_method = models.CharField(max_length=10, choices=PAYMENT_CHOICES, default="cash")
     notes = models.TextField(blank=True, default="")
+    # Where it was spent, when the person turned on "Save where I spend" in the app.
+    latitude = models.FloatField(null=True, blank=True)
+    longitude = models.FloatField(null=True, blank=True)
+    place = models.CharField(max_length=120, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
