@@ -31,12 +31,30 @@ from .decorators import api_login_required, parse_json_body
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _avatar_path(user, profile=None):
+    """The app's address for a user's photo: served by AvatarFileAPIView, so it works
+    whether or not the web server serves /media/. ``v`` changes with each new photo, so
+    phones fetch it again. Empty when there is no photo."""
+    if profile is None:
+        profile = UserProfile.objects.filter(user=user).first()
+    if not profile or not profile.avatar:
+        return ""
+    import hashlib
+    import os
+    stamp = profile.avatar.name
+    try:
+        st = os.stat(profile.avatar.path)
+        stamp = f"{stamp}:{st.st_mtime_ns}:{st.st_size}"
+    except (OSError, NotImplementedError, ValueError):
+        pass
+    v = hashlib.md5(stamp.encode()).hexdigest()[:10]
+    return f"/api/avatar/{user.id}/?v={v}"
+
+
 def _user_profile_data(user):
     """Serialize user + profile into a dict."""
     profile, _ = UserProfile.objects.get_or_create(user=user)
-    avatar_url = ""
-    if profile.avatar:
-        avatar_url = profile.avatar.url
+    avatar_url = _avatar_path(user, profile)
     return {
         "id": user.id,
         "username": user.username,
@@ -517,6 +535,31 @@ class AvatarUploadAPIView(View):
                 
         profile.avatar.save(image.name, image, save=True)
         return JsonResponse({"user": _user_profile_data(user)})
+
+
+class AvatarFileAPIView(View):
+    """GET /api/avatar/<user_id>/ — a user's photo (signed-in users only).
+
+    Served by the app server itself, so photos show even where /media/ isn't served
+    (DEBUG off). Phones keep it; ``?v=`` in the address changes when the photo does.
+    """
+
+    @method_decorator(api_login_required)
+    def get(self, request, user_id):
+        import mimetypes
+        from django.http import FileResponse, Http404
+
+        profile = UserProfile.objects.filter(user_id=user_id).first()
+        if not profile or not profile.avatar:
+            raise Http404("No photo.")
+        try:
+            f = profile.avatar.open("rb")
+        except (FileNotFoundError, OSError):
+            raise Http404("No photo.")
+        kind = mimetypes.guess_type(profile.avatar.name)[0] or "image/jpeg"
+        response = FileResponse(f, content_type=kind)
+        response["Cache-Control"] = "private, max-age=31536000"
+        return response
 
 
 # ---------------------------------------------------------------------------
@@ -2343,9 +2386,10 @@ def get_user_data(request, user):
     
     avatar_url = None
     try:
-        if user.userprofile.avatar:
-            avatar_url = request.build_absolute_uri(user.userprofile.avatar.url)
-    except:
+        path = _avatar_path(user)
+        if path:
+            avatar_url = request.build_absolute_uri(path)
+    except Exception:
         pass
         
     return {
