@@ -16,6 +16,7 @@ urlpatterns = [
     path("auth/resend-otp/", views.ResendOTPAPIView.as_view(), name="resend_otp"),
     path("auth/profile/", views.ProfileAPIView.as_view(), name="profile"),
     path("auth/profile/avatar/", views.AvatarUploadAPIView.as_view(), name="avatar_upload"),
+    path("avatar/<int:user_id>/", views.AvatarFileAPIView.as_view(), name="avatar_file"),
     path("auth/password/change/", views.ChangePasswordAPIView.as_view(), name="change_password"),
     path("auth/forgot-password/", views.ForgotPasswordAPIView.as_view(), name="forgot_password"),
     path("auth/verify-password-reset-otp/", views.VerifyPasswordResetOTPAPIView.as_view(), name="verify_password_reset_otp"),
