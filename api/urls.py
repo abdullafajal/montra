@@ -11,6 +11,7 @@ urlpatterns = [
     path("auth/login/", views.LoginAPIView.as_view(), name="login"),
     path("auth/google/", GoogleLoginAPIView.as_view(), name="google_login"),
     path("auth/logout/", views.LogoutAPIView.as_view(), name="logout"),
+    path("account/delete/", views.AccountDeleteAPIView.as_view(), name="account_delete"),
     path("auth/register/", views.RegisterAPIView.as_view(), name="register"),
     path("auth/verify-otp/", views.VerifyOTPAPIView.as_view(), name="verify_otp"),
     path("auth/resend-otp/", views.ResendOTPAPIView.as_view(), name="resend_otp"),

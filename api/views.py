@@ -4,6 +4,7 @@ API views for Espere — all JSON endpoints consumed by the Flutter app.
 No DRF dependency — uses plain Django views with JSON responses.
 """
 import json
+from accounts import deletion as account_deletion
 from datetime import datetime, date, timedelta
 from decimal import Decimal, InvalidOperation
 
@@ -227,10 +228,16 @@ class LoginAPIView(View):
                 status=403,
             )
 
+        # Signing in within 30 days of asking to delete the account cancels the deletion.
+        state = account_deletion.on_sign_in(user)
+        if state == "deleted":
+            return JsonResponse({"error": "This account has been deleted."}, status=401)
+
         token = APIToken.generate_token(user)
         return JsonResponse({
             "token": token.key,
             "user": _user_profile_data(user),
+            "deletion_cancelled": state == "cancelled",
         })
 
 
@@ -276,21 +283,54 @@ class GoogleLoginAPIView(View):
                 'first_name': first_name,
                 'last_name': last_name
             })
-            
+
+            # Signing in within 30 days of asking to delete the account cancels the deletion;
+            # after that the old account is gone and this sign-in starts a new one.
+            state = None if created else account_deletion.on_sign_in(user)
+            if state == "deleted":
+                user, created = User.objects.get_or_create(email=email, defaults={
+                    'username': email,
+                    'first_name': first_name,
+                    'last_name': last_name
+                })
+                state = None
+
             # Generate APIToken
             api_token = APIToken.generate_token(user)
-            
+
             return JsonResponse({
                 "token": api_token.key,
                 "email": user.email,
                 "first_name": user.first_name,
                 "last_name": user.last_name,
-                "is_new_user": created
+                "is_new_user": created,
+                "deletion_cancelled": state == "cancelled",
             })
             
         except ValueError as e:
             # Invalid token
             return JsonResponse({"error": f"Invalid Google token: {str(e)}"}, status=400)
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class AccountDeleteAPIView(View):
+    """POST /api/account/delete/ — asks to delete the account.
+
+    Signs the person out on every device. The account and all its data are deleted 30 days later;
+    signing in again before then cancels it.
+    """
+
+    @method_decorator(api_login_required)
+    def post(self, request):
+        user = request.api_user
+        data = parse_json_body(request)
+        if (data.get("confirm") or "").strip().upper() != "DELETE":
+            return JsonResponse({"error": "Type DELETE to confirm."}, status=400)
+        when = account_deletion.request_deletion(user)
+        return JsonResponse({
+            "message": "Your account will be deleted in 30 days. Sign in before then to keep it.",
+            "delete_on": when.isoformat(),
+        })
 
 
 @method_decorator(csrf_exempt, name="dispatch")

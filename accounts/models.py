@@ -46,6 +46,9 @@ class UserProfile(models.Model):
     # (not JSONField) so it works on SQLite builds without the JSON1 extension.
     home_layout = models.TextField(blank=True, default="")
     home_layout_updated = models.DateTimeField(null=True, blank=True)
+    # Set when the person asks to delete their account. Everything is deleted 30 days later
+    # (accounts.deletion.purge_due); signing in before then cancels it.
+    delete_requested_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def get_currency_symbol(self):
