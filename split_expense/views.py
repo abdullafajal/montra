@@ -4,6 +4,7 @@ from django.views.generic import ListView, CreateView, DetailView
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.urls import reverse
+from .safety import blocked_ids, contact_error, visible_invites
 from .models import Group, GroupMember, Expense, Settlement, Friendship, FriendRequest, ExternalFriendInvitation
 from .services import (
     create_expense, calculate_simplified_debts, create_settlement, 
@@ -125,7 +126,7 @@ class GroupListView(LoginRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         # Pass the count of pending invitations
-        context['pending_invites'] = GroupMember.objects.filter(user=self.request.user, is_accepted=False).count()
+        context['pending_invites'] = len(visible_invites(self.request.user))
         return context
 
 class GroupCreateView(LoginRequiredMixin, View):
@@ -351,7 +352,7 @@ class InvitationListView(LoginRequiredMixin, ListView):
     context_object_name = 'invitations'
     
     def get_queryset(self):
-        return GroupMember.objects.filter(user=self.request.user, is_accepted=False).select_related('group')
+        return visible_invites(self.request.user)
 
 class InvitationActionView(LoginRequiredMixin, View):
     def post(self, request, group_id, action):
@@ -400,6 +401,11 @@ class SendReminderView(LoginRequiredMixin, View):
         user_to_remind_id = request.POST.get('user_id')
         user_to_remind = get_object_or_404(User, id=user_to_remind_id)
         
+        error = contact_error(request.user, user_to_remind)
+        if error:
+            messages.error(request, error)
+            return redirect('split_expense:group_detail', pk=group.id)
+
         # Rate limit: 3 per 24 hours
         now = timezone.now()
 
@@ -529,7 +535,7 @@ class UserSearchAPIView(LoginRequiredMixin, View):
         # Exclude inactive shadow users
         users = User.objects.filter(
             Q(username__icontains=query) | Q(email__icontains=query)
-        ).exclude(id=request.user.id).exclude(is_active=False)[:5]
+        ).exclude(id=request.user.id).exclude(id__in=blocked_ids(request.user)).exclude(is_active=False)[:5]
         
         results = []
         for u in users:

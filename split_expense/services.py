@@ -7,6 +7,7 @@ from .models import (
     Group, GroupMember, Expense, ExpenseSplit, Settlement, 
     GroupInvitation, Friendship, FriendRequest, ExternalFriendInvitation
 )
+from .safety import befriend, contact_error
 
 def send_friend_request(sender, receiver_email, request=None):
     """Sends a friend request or an external invitation."""
@@ -17,6 +18,10 @@ def send_friend_request(sender, receiver_email, request=None):
     if receiver:
         if receiver == sender:
             raise ValidationError("You cannot friend yourself.")
+
+        error = contact_error(sender, receiver)
+        if error:
+            raise ValidationError(error)
             
         if Friendship.objects.filter(user=sender, friend=receiver).exists():
             raise ValidationError(f"You are already friends with {receiver.username}.")
@@ -83,8 +88,7 @@ def accept_friend_request(friend_request):
     friend_request.save(update_fields=['is_accepted'])
     
     # Create bidirectional friendship
-    Friendship.objects.get_or_create(user=friend_request.sender, friend=friend_request.receiver)
-    Friendship.objects.get_or_create(user=friend_request.receiver, friend=friend_request.sender)
+    befriend(friend_request.sender, friend_request.receiver)
     
 @transaction.atomic
 def process_external_invite_signup(new_user):
@@ -92,8 +96,7 @@ def process_external_invite_signup(new_user):
     invites = ExternalFriendInvitation.objects.filter(email__iexact=new_user.email, is_joined=False)
     for invite in invites:
         # Auto-befriend
-        Friendship.objects.get_or_create(user=invite.sender, friend=new_user)
-        Friendship.objects.get_or_create(user=new_user, friend=invite.sender)
+        befriend(invite.sender, new_user)
         
         invite.is_joined = True
         invite.save(update_fields=['is_joined'])
@@ -109,8 +112,7 @@ def process_external_invite_signup(new_user):
         
         # Auto-befriend for group invite as well
         if g_invite.invited_by:
-            Friendship.objects.get_or_create(user=g_invite.invited_by, friend=new_user)
-            Friendship.objects.get_or_create(user=new_user, friend=g_invite.invited_by)
+            befriend(g_invite.invited_by, new_user)
             
         g_invite.delete()
 
@@ -146,6 +148,10 @@ def invite_user_to_group(group, identifier, inviter, request=None):
     if user_to_add:
         if user_to_add == inviter:
             return False, "You cannot invite yourself."
+
+        error = contact_error(inviter, user_to_add)
+        if error:
+            return False, error
             
         if GroupMember.objects.filter(group=group, user=user_to_add).exists():
             return False, f"{user_to_add.username} is already in the group."
