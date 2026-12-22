@@ -12,20 +12,40 @@ from .models import ContactMessage, AppVersion
 from accounts.models import DeviceToken
 from config.firebase import send_push_notification
 
-def assetlinks_view(request):
-    """Serve the assetlinks.json file for Android App Links."""
-    data = [{
+# Android App Links: which apps may open espere.in links. Keep in step with
+# espere-pages/.well-known/assetlinks.json (espere.in itself is served by GitHub Pages; this copy
+# answers on the API host).
+ASSET_LINKS = [
+    {
         "relation": ["delegate_permission/common.handle_all_urls"],
         "target": {
             "namespace": "android_app",
             "package_name": "com.example.espere_app",
             "sha256_cert_fingerprints": [
-                # TODO: Replace with the actual SHA-256 fingerprint from Play Console / Keystore
-                "FA:C6:17:45:D2:2C:12:34:56:78:90:AB:CD:EF:12:34:56:78:90:AB:CD:EF:12:34:56:78:90:AB:CD:EF:12:34"
-            ]
-        }
-    }]
-    return JsonResponse(data, safe=False)
+                "28:9B:58:D0:D1:92:7B:3A:A5:93:66:72:94:BA:66:34:90:50:D7:D4:6A:2A:70:0E:7E:9D:18:D9:CA:E4:0C:72",
+                "20:FE:40:7C:25:8D:B2:B8:E8:0D:8C:33:DB:68:38:6E:43:D1:6C:01:71:55:4C:08:38:99:C7:4F:EA:B8:10:EB",
+            ],
+        },
+    },
+    {
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {
+            "namespace": "android_app",
+            "package_name": "in.espere.app",
+            "sha256_cert_fingerprints": [
+                "E2:09:29:32:21:0C:E2:7F:62:93:1F:72:6A:77:8B:96:9D:97:53:AF:AB:8C:FC:44:5F:61:8B:78:3A:FF:80:C7",
+                "9E:9F:57:D7:34:CA:F9:C6:A3:BA:D2:D4:C2:CC:F8:5E:05:67:36:CF:86:1A:2A:E9:E3:6E:0A:60:B7:47:E0:91",
+                "E6:69:6E:CA:C7:E8:BE:71:C0:87:93:EF:69:D6:A5:C4:CB:D4:B0:64:9C:8A:6F:68:97:37:1B:CE:C9:D0:21:00",
+            ],
+        },
+    },
+]
+
+
+def assetlinks_view(request):
+    """Serve the assetlinks.json file for Android App Links (200, JSON, no redirect)."""
+    return JsonResponse(ASSET_LINKS, safe=False)
+
 
 def add_cors(response):
     response["Access-Control-Allow-Origin"] = "*"
