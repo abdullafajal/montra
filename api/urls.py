@@ -78,6 +78,9 @@ urlpatterns = [
     # Friends
     path("split/friends/", views.SplitFriendListAPIView.as_view(), name="split_friend_list"),
     path("split/friends/action/", views.SplitFriendActionAPIView.as_view(), name="split_friend_action"),
+    path("split/blocks/", views.SplitBlockListAPIView.as_view(), name="split_blocks"),
+    path("split/blocks/<int:user_id>/", views.SplitBlockDetailAPIView.as_view(), name="split_block_detail"),
+    path("split/reports/", views.SplitReportAPIView.as_view(), name="split_reports"),
     path("split/invitations/", views.SplitInvitationListAPIView.as_view(), name="split_invitation_list"),
     path("split/invitations/<int:pk>/action/", views.SplitInvitationActionAPIView.as_view(), name="split_invitation_action"),
     path("split/invite/<uuid:token>/", views.SplitTokenInviteAPIView.as_view(), name="split_token_invite"),

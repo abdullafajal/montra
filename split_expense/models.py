@@ -152,3 +152,50 @@ class Settlement(models.Model):
 
     def __str__(self):
         return f"{self.paid_by.username} paid {self.paid_to.username} {self.amount} in {self.group.name}"
+
+
+class Block(models.Model):
+    """[blocker] doesn't want to hear from [blocked]. Rules live in split_expense/safety.py."""
+    blocker = models.ForeignKey(User, on_delete=models.CASCADE, related_name="blocks_made")
+    blocked = models.ForeignKey(User, on_delete=models.CASCADE, related_name="blocks_received")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('blocker', 'blocked')
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.blocker.username} blocked {self.blocked.username}"
+
+
+class Report(models.Model):
+    """Someone told us about another person. Read and handled in Django admin."""
+    REASONS = [
+        ('spam', 'Spam or unwanted invites'),
+        ('harassment', 'Harassment or bullying'),
+        ('impersonation', 'Pretending to be someone else'),
+        ('scam', 'Scam or fraud'),
+        ('offensive', 'Offensive name, photo or text'),
+        ('other', 'Something else'),
+    ]
+    STATUSES = [
+        ('open', 'Open'),
+        ('actioned', 'Action taken'),
+        ('dismissed', 'No action needed'),
+    ]
+    NOTE_LIMIT = 500
+
+    reporter = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reports_made")
+    reported = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reports_received")
+    # The Split group it was reported from, if any.
+    group = models.ForeignKey(Group, on_delete=models.SET_NULL, null=True, blank=True, related_name="reports")
+    reason = models.CharField(max_length=20, choices=REASONS)
+    note = models.TextField(max_length=NOTE_LIMIT, blank=True, default="")
+    status = models.CharField(max_length=10, choices=STATUSES, default='open')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.reporter.username} reported {self.reported.username}: {self.get_reason_display()}"

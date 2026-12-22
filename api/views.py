@@ -1581,6 +1581,11 @@ class SavingsDetailAPIView(View):
 # ---------------------------------------------------------------------------
 from split_expense.models import Group, GroupMember, Expense, ExpenseSplit, Settlement, Friendship, FriendRequest, ExternalFriendInvitation, GroupInvitation
 from split_expense.services import create_expense, create_settlement, calculate_simplified_debts
+from split_expense.models import Block
+from split_expense.safety import (
+    befriend, block_user, blocked_ids, contact_error, inviter_id, is_blocked_between, report_user,
+    unblock_user, visible_invites,
+)
 
 @method_decorator(csrf_exempt, name="dispatch")
 class SplitGroupListAPIView(View):
@@ -1591,8 +1596,11 @@ class SplitGroupListAPIView(View):
     def get(self, request):
         user = request.api_user
         memberships = GroupMember.objects.filter(user=user).select_related("group")
+        hidden = blocked_ids(user)
         data = []
         for m in memberships:
+            if not m.is_accepted and inviter_id(m) in hidden:
+                continue  # an invite from someone behind a block
             data.append({
                 "id": m.group.id,
                 "name": m.group.name,
@@ -1659,6 +1667,8 @@ class SplitGroupListAPIView(View):
                         continue
                     member_user = User.objects.get(username=uname)
                 
+                if is_blocked_between(user, member_user):
+                    continue
                 GroupMember.objects.get_or_create(group=group, user=member_user, defaults={"is_accepted": False})
             except (User.DoesNotExist, AttributeError, ValueError):
                 pass
@@ -1700,11 +1710,13 @@ class SplitGroupDetailAPIView(View):
         
         # members
         members_data = []
+        i_blocked = set(Block.objects.filter(blocker=user).values_list("blocked_id", flat=True))
         for gm in GroupMember.objects.filter(group=group).select_related("user", "user__userprofile"):
             u_data = get_user_data(request, gm.user)
             u_data["net_balance"] = str(gm.net_balance)
             u_data["is_accepted"] = gm.is_accepted
             u_data["is_creator"] = gm.user_id == group.created_by_id
+            u_data["is_blocked"] = gm.user_id in i_blocked  # by the person asking; never who blocked them
             members_data.append(u_data)
 
         # people invited by email who have not joined the app yet
@@ -2217,6 +2229,8 @@ class SplitAddMemberAPIView(View):
             success, msg = invite_user_to_group(group, str(uid), user, request=request)
             if success: count += 1
 
+        if count == 0:
+            return JsonResponse({"error": msg}, status=400)
         return JsonResponse({"status": "ok", "count": count})
 
 
@@ -2258,6 +2272,10 @@ class SplitInviteManageAPIView(View):
             if action == "cancel":
                 invite.delete()
                 return JsonResponse({"status": "ok", "message": f"Invite to {email} cancelled."})
+            invited = User.objects.filter(email__iexact=email).first()
+            error = contact_error(user, invited) if invited else None
+            if error:
+                return JsonResponse({"error": error}, status=403)
             _send_external_group_invitation_email(group, invite, user, request=request)
             return JsonResponse({"status": "ok", "message": f"Invite sent again to {email}."})
 
@@ -2268,6 +2286,13 @@ class SplitInviteManageAPIView(View):
             if action == "cancel":
                 pending.delete()
                 return JsonResponse({"status": "ok", "message": "Invite cancelled."})
+            error = contact_error(user, pending.user)
+            if error:
+                return JsonResponse({"error": error}, status=403)
+            if inviter_id(pending) in blocked_ids(pending.user):
+                # The first invite is hidden behind a block; this one is from someone else.
+                pending.invited_by = user
+                pending.save(update_fields=["invited_by"])
             _send_group_invitation_notification(group, pending.user, request=request, inviter=user)
             return JsonResponse({"status": "ok", "message": "Invite sent again."})
 
@@ -2323,7 +2348,7 @@ class SplitUserSearchAPIView(View):
 
         users = User.objects.filter(
             Q(username__icontains=query) | Q(email__icontains=query)
-        ).exclude(id=request.api_user.id).exclude(is_active=False)[:5]
+        ).exclude(id=request.api_user.id).exclude(id__in=blocked_ids(request.api_user)).exclude(is_active=False)[:5]
 
         return JsonResponse({"users": [
             {"id": u.id, "username": u.username, "email": u.email, "initial": u.username[0].upper()}
@@ -2353,6 +2378,10 @@ class SplitReminderAPIView(View):
             user_to_remind = User.objects.get(id=user_id)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found."}, status=404)
+
+        error = contact_error(user, user_to_remind)
+        if error:
+            return JsonResponse({"error": error}, status=403)
 
         # Rate limit: 3 per 24 hours
         from django.utils import timezone
@@ -2528,8 +2557,7 @@ class SplitFriendActionAPIView(View):
             if action in ('accept', 'reject'):
                 req = FriendRequest.objects.get(id=rid, receiver=user)
                 if action == 'accept':
-                    Friendship.objects.get_or_create(user=user, friend=req.sender)
-                    Friendship.objects.get_or_create(user=req.sender, friend=user)
+                    befriend(user, req.sender)
                     req.is_accepted = True
                     req.save()
                     return JsonResponse({"message": "Friend request accepted."})
@@ -2568,7 +2596,7 @@ class SplitInvitationListAPIView(View):
     @method_decorator(api_login_required)
     def get(self, request):
         user = request.api_user
-        invites = GroupMember.objects.filter(user=user, is_accepted=False).select_related('group', 'group__created_by')
+        invites = visible_invites(user)
         
         return JsonResponse({
             "invitations": [
@@ -2576,7 +2604,8 @@ class SplitInvitationListAPIView(View):
                     "id": inv.id,
                     "group_id": inv.group.id,
                     "group_name": inv.group.name,
-                    "invited_by": inv.group.created_by.username
+                    "invited_by": (inv.invited_by or inv.group.created_by).username,
+                    "invited_by_id": inviter_id(inv),
                 }
                 for inv in invites
             ]
@@ -2599,9 +2628,7 @@ class SplitInvitationActionAPIView(View):
                 membership.save()
                 
                 if membership.invited_by:
-                    from split_expense.models import Friendship
-                    Friendship.objects.get_or_create(user=user, friend=membership.invited_by)
-                    Friendship.objects.get_or_create(user=membership.invited_by, friend=user)
+                    befriend(user, membership.invited_by)
                     
                 return JsonResponse({"message": "Invitation accepted."})
             else:
@@ -2609,6 +2636,80 @@ class SplitInvitationActionAPIView(View):
                 return JsonResponse({"message": "Invitation rejected."})
         except GroupMember.DoesNotExist:
             return JsonResponse({"error": "Invitation not found."}, status=404)
+
+def _invite_link_error(user, group, inviter):
+    """Why [user] can't join through this link: a block with whoever sent it or owns the group."""
+    if GroupMember.objects.filter(group=group, user=user, is_accepted=True).exists():
+        return None
+    for other in (inviter, group.created_by):
+        error = contact_error(user, other) if other else None
+        if error:
+            return error
+    return None
+
+
+def _person_from(value):
+    """The user with this id, or None."""
+    try:
+        return User.objects.filter(id=int(value), is_active=True).first()
+    except (TypeError, ValueError):
+        return None
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class SplitBlockListAPIView(View):
+    """GET /api/split/blocks/ — people I blocked. POST {user_id} — block someone."""
+
+    @method_decorator(api_login_required)
+    def get(self, request):
+        blocks = Block.objects.filter(blocker=request.api_user).select_related("blocked", "blocked__userprofile")
+        return JsonResponse({"blocked": [get_user_data(request, b.blocked) for b in blocks]})
+
+    @method_decorator(api_login_required)
+    def post(self, request):
+        other = _person_from(parse_json_body(request).get("user_id"))
+        if other is None:
+            return JsonResponse({"error": "User not found."}, status=404)
+        try:
+            block_user(request.api_user, other)
+        except ValidationError as e:
+            return JsonResponse({"error": str(e.message)}, status=400)
+        return JsonResponse({"message": f"{other.username} is blocked."})
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class SplitBlockDetailAPIView(View):
+    """DELETE /api/split/blocks/<user_id>/ — unblock."""
+
+    @method_decorator(api_login_required)
+    def delete(self, request, user_id):
+        unblock_user(request.api_user, user_id)
+        return JsonResponse({"message": "Unblocked."})
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class SplitReportAPIView(View):
+    """POST /api/split/reports/ {user_id, reason, note?, group_id?, block?}. Read in Django admin."""
+
+    @method_decorator(api_login_required)
+    def post(self, request):
+        user = request.api_user
+        data = parse_json_body(request)
+        other = _person_from(data.get("user_id"))
+        if other is None:
+            return JsonResponse({"error": "User not found."}, status=404)
+        group = None
+        if str(data.get("group_id") or "").isdigit():
+            # Only a group the reporter is in.
+            group = Group.objects.filter(id=int(data["group_id"]), groupmember__user=user).first()
+        try:
+            report_user(user, other, data.get("reason"), data.get("note"), group)
+            if data.get("block") is True:
+                block_user(user, other)
+        except ValidationError as e:
+            return JsonResponse({"error": str(e.message)}, status=400)
+        return JsonResponse({"message": "Report sent."}, status=201)
+
 
 @method_decorator(csrf_exempt, name="dispatch")
 class SplitTokenInviteAPIView(View):
@@ -2640,7 +2741,7 @@ class SplitTokenInviteAPIView(View):
 
     @method_decorator(api_login_required)
     def post(self, request, token):
-        from split_expense.models import GroupInvitation, GroupMember, Group, Friendship
+        from split_expense.models import GroupInvitation, GroupMember, Group
         user = request.api_user
         
         # First check if it's an email invite
@@ -2650,6 +2751,10 @@ class SplitTokenInviteAPIView(View):
             if user.email.lower() != invite.email.lower():
                 return JsonResponse({"error": f"This invite is for {invite.email}. You are logged in as {user.email}."}, status=403)
                 
+            error = _invite_link_error(user, invite.group, invite.invited_by)
+            if error:
+                return JsonResponse({"error": error}, status=403)
+
             membership, created = GroupMember.objects.get_or_create(
                 group=invite.group,
                 user=user,
@@ -2662,8 +2767,7 @@ class SplitTokenInviteAPIView(View):
                 membership.save()
                 
             if invite.invited_by:
-                Friendship.objects.get_or_create(user=user, friend=invite.invited_by)
-                Friendship.objects.get_or_create(user=invite.invited_by, friend=user)
+                befriend(user, invite.invited_by)
             
             invite.delete()
             return JsonResponse({"message": "Successfully joined the group!", "group_id": invite.group.id})
@@ -2694,6 +2798,10 @@ class SplitTokenInviteAPIView(View):
                 if not invited_by_user:
                     return JsonResponse({"error": "Only the group owner can invite new members."}, status=403)
 
+            error = _invite_link_error(user, group, invited_by_user)
+            if error:
+                return JsonResponse({"error": error}, status=403)
+
             membership, created = GroupMember.objects.get_or_create(
                 group=group,
                 user=user,
@@ -2706,8 +2814,7 @@ class SplitTokenInviteAPIView(View):
                 membership.save()
                 
             if invited_by_user:
-                Friendship.objects.get_or_create(user=user, friend=invited_by_user)
-                Friendship.objects.get_or_create(user=invited_by_user, friend=user)
+                befriend(user, invited_by_user)
             
             return JsonResponse({"message": "Successfully joined the group!", "group_id": group.id})
             
