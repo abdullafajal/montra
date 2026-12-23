@@ -3,6 +3,7 @@ from django.views import View
 from django.views.generic import ListView, CreateView, DetailView
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
+from django.db.models import Q
 from django.urls import reverse
 from .safety import blocked_ids, contact_error, visible_invites
 from .models import Group, GroupMember, Expense, Settlement, Friendship, FriendRequest, ExternalFriendInvitation
@@ -169,7 +170,21 @@ class GroupCreateView(LoginRequiredMixin, View):
             
         return redirect('split_expense:group_detail', pk=group.pk)
 
-class GroupDetailView(LoginRequiredMixin, DetailView):
+class MembersOnly(LoginRequiredMixin):
+    """Pages about a group open only for people who joined it."""
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            group_id = kwargs.get('group_id', kwargs.get('pk'))
+            joined = GroupMember.objects.filter(group_id=group_id, user=request.user).filter(
+                Q(is_accepted=True) | Q(group__created_by=request.user)).exists()
+            if not joined:
+                messages.error(request, "You are not a member of this group.")
+                return redirect('split_expense:group_list')
+        return super().dispatch(request, *args, **kwargs)
+
+
+class GroupDetailView(MembersOnly, DetailView):
     model = Group
     template_name = 'split_expense/group_detail.html'
     context_object_name = 'group'
@@ -178,11 +193,6 @@ class GroupDetailView(LoginRequiredMixin, DetailView):
         context = super().get_context_data(**kwargs)
         group = self.object
         
-        # Verify user is in group
-        if not group.members.filter(id=self.request.user.id).exists():
-            messages.error(self.request, "You are not a member of this group.")
-            return context # Will handle redirect or error in get() later usually, but simplifying here.
-            
         context['expenses'] = group.expenses.all().order_by('-created_at')
         context['members'] = GroupMember.objects.filter(group=group).select_related('user')
         from .models import GroupInvitation
@@ -196,7 +206,7 @@ class GroupDetailView(LoginRequiredMixin, DetailView):
             
         return context
 
-class ExpenseCreateView(LoginRequiredMixin, View):
+class ExpenseCreateView(MembersOnly, View):
     template_name = 'split_expense/expense_form.html'
     
     def get(self, request, group_id):
@@ -256,7 +266,7 @@ from django.core.exceptions import ValidationError
 from django.contrib.auth.models import User
 from django.utils.crypto import get_random_string
 
-class SettlementCreateView(LoginRequiredMixin, View):
+class SettlementCreateView(MembersOnly, View):
     def post(self, request, group_id):
         group = get_object_or_404(Group, pk=group_id)
         paid_to_id = request.POST.get('paid_to')
@@ -288,7 +298,7 @@ class SettlementCreateView(LoginRequiredMixin, View):
             
         return redirect('split_expense:group_detail', pk=group.id)
 
-class GroupMemberAddView(LoginRequiredMixin, View):
+class GroupMemberAddView(MembersOnly, View):
     template_name = 'split_expense/member_add_form.html'
     
     def get(self, request, group_id):
@@ -391,7 +401,7 @@ class InvitationAcceptSpecialView(View):
         }
         return render(request, 'split_expense/invite_fallback.html', context)
 
-class SendReminderView(LoginRequiredMixin, View):
+class SendReminderView(MembersOnly, View):
     def post(self, request, group_id):
         group = get_object_or_404(Group, pk=group_id)
         if not group.members.filter(id=request.user.id).exists():
@@ -399,7 +409,7 @@ class SendReminderView(LoginRequiredMixin, View):
             return redirect('split_expense:group_list')
             
         user_to_remind_id = request.POST.get('user_id')
-        user_to_remind = get_object_or_404(User, id=user_to_remind_id)
+        user_to_remind = get_object_or_404(group.members, id=user_to_remind_id)
         
         error = contact_error(request.user, user_to_remind)
         if error:
@@ -492,7 +502,7 @@ class SendReminderView(LoginRequiredMixin, View):
 from django.http import JsonResponse
 from django.db.models import Q
 
-class SettlementConfirmView(LoginRequiredMixin, View):
+class SettlementConfirmView(MembersOnly, View):
     def get(self, request, group_id):
         group = get_object_or_404(Group, pk=group_id)
         
@@ -501,8 +511,8 @@ class SettlementConfirmView(LoginRequiredMixin, View):
         paid_to_id = request.GET.get('paid_to')
         amount = request.GET.get('amount')
         
-        paid_by = get_object_or_404(User, id=paid_by_id)
-        paid_to = get_object_or_404(User, id=paid_to_id)
+        paid_by = get_object_or_404(group.members, id=paid_by_id)
+        paid_to = get_object_or_404(group.members, id=paid_to_id)
         
         return render(request, 'split_expense/settlement_confirm.html', {
             'group': group,
@@ -511,14 +521,14 @@ class SettlementConfirmView(LoginRequiredMixin, View):
             'amount': amount,
         })
 
-class ReminderConfirmView(LoginRequiredMixin, View):
+class ReminderConfirmView(MembersOnly, View):
     def get(self, request, group_id):
         group = get_object_or_404(Group, pk=group_id)
         
         user_id = request.GET.get('user_id')
         amount_owed = request.GET.get('amount_owed')
         
-        user_to_remind = get_object_or_404(User, id=user_id)
+        user_to_remind = get_object_or_404(group.members, id=user_id)
         
         return render(request, 'split_expense/reminder_confirm.html', {
             'group': group,
@@ -547,7 +557,7 @@ class UserSearchAPIView(LoginRequiredMixin, View):
             
         return JsonResponse({'users': results})
 
-class ExpenseDetailView(LoginRequiredMixin, View):
+class ExpenseDetailView(MembersOnly, View):
     template_name = 'split_expense/expense_detail.html'
     
     def get(self, request, group_id, expense_id):
@@ -568,7 +578,7 @@ class ExpenseDetailView(LoginRequiredMixin, View):
             'can_edit': can_edit
         })
 
-class ExpenseUpdateView(LoginRequiredMixin, View):
+class ExpenseUpdateView(MembersOnly, View):
     template_name = 'split_expense/expense_form.html'
     
     def get(self, request, group_id, expense_id):
@@ -631,7 +641,7 @@ class ExpenseUpdateView(LoginRequiredMixin, View):
             messages.error(request, f"Error: {str(e)}")
             return redirect('split_expense:expense_edit', group_id=group.id, expense_id=expense.id)
 
-class ExpenseDeleteView(LoginRequiredMixin, View):
+class ExpenseDeleteView(MembersOnly, View):
     def post(self, request, group_id, expense_id):
         group = get_object_or_404(Group, pk=group_id)
         expense = get_object_or_404(Expense, pk=expense_id, group=group)
@@ -648,7 +658,7 @@ class ExpenseDeleteView(LoginRequiredMixin, View):
         
         return redirect('split_expense:group_detail', pk=group.id)
 
-class GroupUpdateView(LoginRequiredMixin, View):
+class GroupUpdateView(MembersOnly, View):
     template_name = 'split_expense/group_form.html'
     
     def get(self, request, pk):
@@ -675,7 +685,7 @@ class GroupUpdateView(LoginRequiredMixin, View):
         messages.success(request, f"Group renamed to '{name}'.")
         return redirect('split_expense:group_detail', pk=group.pk)
 
-class GroupMemberRemoveView(LoginRequiredMixin, View):
+class GroupMemberRemoveView(MembersOnly, View):
     def post(self, request, group_id, user_id):
         group = get_object_or_404(Group, pk=group_id)
         
@@ -714,7 +724,7 @@ class GroupLeaveView(LoginRequiredMixin, View):
         return redirect('split_expense:group_list')
 
 
-class GroupDeleteView(LoginRequiredMixin, View):
+class GroupDeleteView(MembersOnly, View):
     def post(self, request, pk):
         group = get_object_or_404(Group, pk=pk)
         

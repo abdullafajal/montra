@@ -255,20 +255,19 @@ class GoogleLoginAPIView(View):
             return JsonResponse({"error": "id_token is required."}, status=400)
             
         try:
-            # Note: client_id is not strictly verified here if we allow multiple clients (Android, iOS)
-            # but we can pass the Web Client ID if we have it.
-            # For flexibility across multiple client IDs, we verify without a specific audience,
-            # or verify the issuer first.
+            # Only tokens made for Espere: without the audience, any other app's "Sign in with
+            # Google" token would open that person's account here.
             idinfo = google_id_token.verify_oauth2_token(
-                token, google_requests.Request()
+                token, google_requests.Request(), audience=settings.GOOGLE_CLIENT_IDS
             )
 
             # Check issuer
             if idinfo['iss'] not in ['accounts.google.com', 'https://accounts.google.com']:
                 raise ValueError('Wrong issuer.')
 
-            # We can optionally verify idinfo['aud'] matches our client IDs here
-            
+            if not idinfo.get("email_verified"):
+                raise ValueError("Email not verified by Google.")
+
             email = idinfo.get("email")
             first_name = idinfo.get("given_name", "")
             last_name = idinfo.get("family_name", "")
@@ -421,6 +420,12 @@ class RegisterAPIView(View):
         }, status=201)
 
 
+def _too_many_codes(code):
+    return JsonResponse(
+        {"error": f"Too many codes were sent. Please try again in {code.get_cooldown_remaining() or 'a minute'}."},
+        status=429)
+
+
 @method_decorator(csrf_exempt, name="dispatch")
 class VerifyOTPAPIView(View):
     """POST /api/auth/verify-otp/ — verifies email using 6-digit OTP."""
@@ -435,7 +440,9 @@ class VerifyOTPAPIView(View):
 
         from accounts.models import EmailVerificationToken
         try:
-            token_obj = EmailVerificationToken.objects.get(user__email__iexact=email, token=otp)
+            token_obj = EmailVerificationToken.check_code(email, otp)
+            if token_obj is None:
+                raise EmailVerificationToken.DoesNotExist
 
             user = token_obj.user
             user.is_active = True
@@ -484,11 +491,9 @@ class ResendOTPAPIView(View):
         from accounts.models import EmailVerificationToken
         from accounts.views import _send_verification_email
 
-        # Delete old tokens
-        EmailVerificationToken.objects.filter(user=user).delete()
-
-        # Create and send new token
-        token = EmailVerificationToken.objects.create(user=user)
+        token = EmailVerificationToken.issue(user)
+        if token is None:
+            return _too_many_codes(user.verification_token)
         _send_verification_email(request, user, token)
 
         return JsonResponse({
@@ -514,8 +519,7 @@ class ProfileAPIView(View):
             user.first_name = data["first_name"]
         if "last_name" in data:
             user.last_name = data["last_name"]
-        if "email" in data:
-            user.email = data["email"]
+        # The email stays: a new one was never proven to be theirs, and it decides who signs in.
         user.save()
 
         # Update profile fields
@@ -1998,8 +2002,15 @@ class SplitExpenseCreateAPIView(View):
 class SplitExpenseDetailAPIView(View):
     """GET /api/split/groups/<group_pk>/expenses/<pk>/ — detail, edit, delete."""
 
+    @staticmethod
+    def _is_member(user, group_pk):
+        return GroupMember.objects.filter(group_id=group_pk, user=user).filter(
+            Q(is_accepted=True) | Q(group__created_by=user)).exists()
+
     @method_decorator(api_login_required)
     def get(self, request, group_pk, pk):
+        if not self._is_member(request.api_user, group_pk):
+            return JsonResponse({"error": "Expense not found."}, status=404)
         try:
             expense = Expense.objects.select_related("paid_by", "group").get(group_id=group_pk, id=pk)
         except Expense.DoesNotExist:
@@ -2033,7 +2044,9 @@ class SplitExpenseDetailAPIView(View):
     def patch(self, request, group_pk, pk):
         user = request.api_user
         data = parse_json_body(request)
-        
+        if not self._is_member(user, group_pk):
+            return JsonResponse({"error": "Expense not found."}, status=404)
+
         try:
             expense = Expense.objects.select_related("group").get(group_id=group_pk, id=pk)
         except Expense.DoesNotExist:
@@ -2103,6 +2116,8 @@ class SplitExpenseDetailAPIView(View):
     @method_decorator(api_login_required)
     def delete(self, request, group_pk, pk):
         user = request.api_user
+        if not self._is_member(user, group_pk):
+            return JsonResponse({"error": "Expense not found."}, status=404)
         try:
             expense = Expense.objects.select_related("group").get(group_id=group_pk, id=pk)
         except Expense.DoesNotExist:
@@ -2375,7 +2390,7 @@ class SplitReminderAPIView(View):
         amount = data.get("amount", "some amount")
 
         try:
-            user_to_remind = User.objects.get(id=user_id)
+            user_to_remind = group.members.get(id=user_id)
         except User.DoesNotExist:
             return JsonResponse({"error": "User not found."}, status=404)
 
@@ -2843,12 +2858,10 @@ class ForgotPasswordAPIView(View):
         from django.template.loader import render_to_string
         from django.conf import settings
 
-        # Delete old tokens
-        PasswordResetToken.objects.filter(user=user).delete()
+        token_obj = PasswordResetToken.issue(user)
+        if token_obj is None:
+            return _too_many_codes(user.password_reset_token)
 
-        # Create and send new token
-        token_obj = PasswordResetToken.objects.create(user=user)
-        
         try:
             subject = "Password Reset Request - Espere"
             html_message = render_to_string("accounts/password_reset_email.html", {
@@ -2883,7 +2896,9 @@ class VerifyPasswordResetOTPAPIView(View):
 
         from accounts.models import PasswordResetToken
         try:
-            token_obj = PasswordResetToken.objects.get(user__email__iexact=email, token=otp)
+            token_obj = PasswordResetToken.check_code(email, otp)
+            if token_obj is None:
+                raise PasswordResetToken.DoesNotExist
             return JsonResponse({"message": "OTP verified successfully. You can now reset your password."}, status=200)
         except PasswordResetToken.DoesNotExist:
             return JsonResponse({"error": "Invalid or expired OTP."}, status=400)
@@ -2907,10 +2922,13 @@ class ResetPasswordAPIView(View):
 
         from accounts.models import PasswordResetToken
         try:
-            token_obj = PasswordResetToken.objects.get(user__email__iexact=email, token=otp)
+            token_obj = PasswordResetToken.check_code(email, otp)
+            if token_obj is None:
+                raise PasswordResetToken.DoesNotExist
             user = token_obj.user
             user.set_password(new_password)
             user.save()
+            account_deletion.sign_out_everywhere(user)
             token_obj.delete()
             return JsonResponse({"message": "Password reset successfully. You can now log in."}, status=200)
         except PasswordResetToken.DoesNotExist:

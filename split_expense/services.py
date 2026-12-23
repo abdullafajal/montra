@@ -218,6 +218,14 @@ def _send_external_group_invitation_email(group, invite, inviter, request=None):
         [invite.email], html_message=html_message
     )
 
+def _need_members(group, people):
+    """Money is only between people in the group. (The ledger below makes missing members, which
+    would let someone outside join a group by adding an expense to it.)"""
+    ids = set(group.members.values_list("id", flat=True))
+    if any(p.id not in ids for p in people):
+        raise ValidationError("Everyone in an expense must be in the group.")
+
+
 @transaction.atomic
 def create_expense(group, paid_by, amount, description, split_type, splits_data=None, local_id=None, created_by=None, date=None):
     """
@@ -229,7 +237,8 @@ def create_expense(group, paid_by, amount, description, split_type, splits_data=
     ]
     """
     amount = Decimal(str(amount))
-    
+    _need_members(group, [paid_by, *(item['user'] for item in splits_data or [])])
+
     # 1. Create the Expense
     expense = Expense(
         group=group,
@@ -453,7 +462,8 @@ def create_settlement(group, paid_by, paid_to, amount, local_id=None):
     Records a settlement payment and updates the virtual ledger.
     """
     amount = Decimal(str(amount))
-    
+    _need_members(group, [paid_by, paid_to])
+
     settlement = Settlement.objects.create(
         group=group,
         paid_by=paid_by,

@@ -1,9 +1,11 @@
 """Accounts models — UserProfile for preferences."""
+import secrets
 import uuid
+from datetime import timedelta
+
 from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
-from datetime import timedelta
 
 
 class UserProfile(models.Model):
@@ -58,38 +60,77 @@ class UserProfile(models.Model):
         return f"{self.user.username}'s Profile"
 
 
-import random
-
 def generate_otp():
-    return str(random.randint(100000, 999999))
+    return str(secrets.randbelow(900000) + 100000)
 
-class EmailVerificationToken(models.Model):
-    """One-time token for verifying a user's email address."""
-    MAX_ATTEMPTS = 3
+
+class OneTimeCode(models.Model):
+    """A code emailed to someone. It stops working after [MAX_WRONG_TRIES] wrong tries or
+    [LIFETIME], and only a few can be asked for in a day, so it can't be guessed."""
+    MAX_ATTEMPTS = 5  # codes sent before the wait below
     COOLDOWN_HOURS = 24
+    MAX_WRONG_TRIES = 5
+    LIFETIME = timedelta(minutes=30)
 
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="verification_token")
-    token = models.CharField(max_length=6, default=generate_otp)
+    # A web link carries a uuid here instead of the 6 digits.
+    token = models.CharField(max_length=36, default=generate_otp)
     attempt_count = models.PositiveIntegerField(default=1)
+    wrong_tries = models.PositiveSmallIntegerField(default=0)
     last_sent_at = models.DateTimeField(auto_now=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        abstract = True
+
+    @classmethod
+    def issue(cls, user):
+        """A fresh code for [user]; the old one stops working. None when too many were sent."""
+        code = cls.objects.filter(user=user).first()
+        if code is None:
+            return cls.objects.create(user=user)
+        if not code.can_resend():
+            return None
+        code.renew(generate_otp())
+        return code
+
+    def renew(self, token):
+        """Puts a new token in place and counts it. Check [can_resend] first."""
+        if self.attempt_count >= self.MAX_ATTEMPTS:
+            self.attempt_count = 0
+        self.token = str(token)
+        self.attempt_count += 1
+        self.wrong_tries = 0
+        self.save()
+
+    @classmethod
+    def check_code(cls, email, token):
+        """The code when [token] is right and still works, else None. Wrong tries are counted."""
+        code = cls.objects.filter(user__email__iexact=email).select_related("user").first()
+        if code is None or not code.usable:
+            return None
+        # Counted before comparing, in the database, so many tries at once don't slip through.
+        counted = cls.objects.filter(pk=code.pk, token=code.token, wrong_tries__lt=cls.MAX_WRONG_TRIES).update(
+            wrong_tries=models.F("wrong_tries") + 1)
+        if not counted or not secrets.compare_digest(code.token.encode(), str(token).encode()):
+            return None
+        cls.objects.filter(pk=code.pk).update(wrong_tries=models.F("wrong_tries") - 1)
+        return code
+
+    @property
+    def usable(self):
+        return self.wrong_tries < self.MAX_WRONG_TRIES and timezone.now() < self.last_sent_at + self.LIFETIME
+
     def can_resend(self):
-        """Check if resend is allowed (under 3 attempts or 24h cooldown passed)."""
+        """Check if resend is allowed (few sent so far, or the 24h wait has passed)."""
         if self.attempt_count < self.MAX_ATTEMPTS:
             return True
-        # After 3 attempts, must wait 24 hours from last send
-        cooldown_end = self.last_sent_at + timezone.timedelta(hours=self.COOLDOWN_HOURS)
-        if timezone.now() >= cooldown_end:
-            return True
-        return False
+        return timezone.now() >= self.last_sent_at + timedelta(hours=self.COOLDOWN_HOURS)
 
     def get_cooldown_remaining(self):
         """Return human-readable time remaining for cooldown."""
         if self.attempt_count < self.MAX_ATTEMPTS:
             return None
-        cooldown_end = self.last_sent_at + timezone.timedelta(hours=self.COOLDOWN_HOURS)
-        remaining = cooldown_end - timezone.now()
+        remaining = self.last_sent_at + timedelta(hours=self.COOLDOWN_HOURS) - timezone.now()
         if remaining.total_seconds() <= 0:
             return None
         hours = int(remaining.total_seconds() // 3600)
@@ -97,44 +138,21 @@ class EmailVerificationToken(models.Model):
         if hours > 0:
             return f"{hours}h {minutes}m"
         return f"{minutes}m"
+
+
+class EmailVerificationToken(OneTimeCode):
+    """One-time token for verifying a user's email address."""
+    LIFETIME = timedelta(hours=24)
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="verification_token")
 
     def __str__(self):
         return f"Verification token for {self.user.username}"
 
 
-class PasswordResetToken(models.Model):
+class PasswordResetToken(OneTimeCode):
     """One-time token for resetting a user's password."""
-    MAX_ATTEMPTS = 3
-    COOLDOWN_HOURS = 24
-
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="password_reset_token")
-    token = models.CharField(max_length=6, default=generate_otp)
-    attempt_count = models.PositiveIntegerField(default=1)
-    last_sent_at = models.DateTimeField(auto_now=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    def can_resend(self):
-        """Check if resend is allowed (under 3 attempts or 24h cooldown passed)."""
-        if self.attempt_count < self.MAX_ATTEMPTS:
-            return True
-        cooldown_end = self.last_sent_at + timezone.timedelta(hours=self.COOLDOWN_HOURS)
-        if timezone.now() >= cooldown_end:
-            return True
-        return False
-
-    def get_cooldown_remaining(self):
-        """Return human-readable time remaining for cooldown."""
-        if self.attempt_count < self.MAX_ATTEMPTS:
-            return None
-        cooldown_end = self.last_sent_at + timezone.timedelta(hours=self.COOLDOWN_HOURS)
-        remaining = cooldown_end - timezone.now()
-        if remaining.total_seconds() <= 0:
-            return None
-        hours = int(remaining.total_seconds() // 3600)
-        minutes = int((remaining.total_seconds() % 3600) // 60)
-        if hours > 0:
-            return f"{hours}h {minutes}m"
-        return f"{minutes}m"
 
     def __str__(self):
         return f"Password reset token for {self.user.username}"
