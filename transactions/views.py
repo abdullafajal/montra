@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db.models import Sum, Q, Count
+from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import redirect, get_object_or_404
 from django.urls import reverse_lazy
@@ -14,6 +14,7 @@ from django.views.generic import (
 )
 from django.contrib import messages
 
+from core.locked import add_up, search, totals_by
 from vault.guard import ReadableOnly
 from .models import Transaction, Category, Budget, SavingsGoal
 from .forms import TransactionForm, CategoryForm, BudgetForm, SavingsGoalForm
@@ -36,27 +37,22 @@ class DashboardView(ReadableOnly, LoginRequiredMixin, TemplateView):
             user=user, date__year=today.year, date__month=today.month
         )
 
-        income = month_txns.filter(type="income").aggregate(t=Sum("amount"))["t"] or Decimal("0")
-        expenses = month_txns.filter(type="expense").aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        income = add_up(month_txns.filter(type="income"))
+        expenses = add_up(month_txns.filter(type="expense"))
 
         # All-time balance
-        all_income = Transaction.objects.filter(user=user, type="income").aggregate(t=Sum("amount"))["t"] or Decimal("0")
-        all_expenses = Transaction.objects.filter(user=user, type="expense").aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        all_income = add_up(Transaction.objects.filter(user=user, type="income"))
+        all_expenses = add_up(Transaction.objects.filter(user=user, type="expense"))
         total_balance = all_income - all_expenses
 
         # Recent transactions
         recent = Transaction.objects.filter(user=user)[:5]
 
         # --- Chart data: Expenses by category (pie) ---
-        cat_data = (
-            month_txns.filter(type="expense")
-            .values("category__name", "category__color")
-            .annotate(total=Sum("amount"))
-            .order_by("-total")[:8]
-        )
-        pie_labels = [d["category__name"] or "Other" for d in cat_data]
-        pie_values = [float(d["total"]) for d in cat_data]
-        pie_colors = [d["category__color"] or "#6366f1" for d in cat_data]
+        cat_data = totals_by(month_txns.filter(type="expense"), "category__name", "category__color")[:8]
+        pie_labels = [name or "Other" for (name, _), _ in cat_data]
+        pie_values = [float(spent) for _, spent in cat_data]
+        pie_colors = [color or "#6366f1" for (_, color), _ in cat_data]
 
         # --- Chart data: Monthly income vs expense (bar — last 6 months) ---
         bar_labels, bar_income, bar_expense = [], [], []
@@ -69,16 +65,16 @@ class DashboardView(ReadableOnly, LoginRequiredMixin, TemplateView):
             month_label = date(y, m, 1).strftime("%b")
             bar_labels.append(month_label)
             mtxns = Transaction.objects.filter(user=user, date__year=y, date__month=m)
-            bar_income.append(float(mtxns.filter(type="income").aggregate(t=Sum("amount"))["t"] or 0))
-            bar_expense.append(float(mtxns.filter(type="expense").aggregate(t=Sum("amount"))["t"] or 0))
+            bar_income.append(float(add_up(mtxns.filter(type="income"))))
+            bar_expense.append(float(add_up(mtxns.filter(type="expense"))))
 
         # --- Chart data: Spending trend (line — last 30 days) ---
         line_labels, line_values = [], []
         for i in range(29, -1, -1):
             d = today - timedelta(days=i)
-            daily = Transaction.objects.filter(
+            daily = add_up(Transaction.objects.filter(
                 user=user, type="expense", date__date=d
-            ).aggregate(t=Sum("amount"))["t"] or 0
+            ))
             line_labels.append(d.strftime("%d"))
             line_values.append(float(daily))
 
@@ -127,9 +123,9 @@ class DashboardView(ReadableOnly, LoginRequiredMixin, TemplateView):
         # Compare with last month
         prev_start = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
         prev_end = today.replace(day=1) - timedelta(days=1)
-        prev_expenses = Transaction.objects.filter(
+        prev_expenses = add_up(Transaction.objects.filter(
             user=user, type="expense", date__date__gte=prev_start, date__date__lte=prev_end
-        ).aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        ))
 
         if prev_expenses > 0 and current_expenses > 0:
             change = ((current_expenses - prev_expenses) / prev_expenses) * 100
@@ -182,7 +178,7 @@ class TransactionListView(ReadableOnly, LoginRequiredMixin, ListView):
         # Search
         q = self.request.GET.get("q", "")
         if q:
-            qs = qs.filter(Q(notes__icontains=q) | Q(category__name__icontains=q))
+            qs = search(qs, q, "notes", "category__name")
         # Type
         txn_type = self.request.GET.get("type", "")
         if txn_type in ("income", "expense"):

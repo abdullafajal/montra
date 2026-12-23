@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.db import models
 from django.contrib.auth.models import User
+from core.locked import LockedCharField, LockedDecimalField, LockedTextField
 from django.utils import timezone
 
 
@@ -42,7 +43,7 @@ class UserProfile(models.Model):
     theme = models.CharField(max_length=5, choices=THEME_CHOICES, default="light")
     email_reminders = models.BooleanField(default=True, help_text="Receive daily reminders to log expenses.")
     # One spending limit for the whole month (0 = none; then the category budgets add up).
-    monthly_budget = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    monthly_budget = LockedDecimalField(max_digits=12, decimal_places=2, default=0)
     # The app's Home layout (tiles, cards, top card, lock), as the app saves it. Kept so a
     # reinstall or a new phone shows the same Home. The app owns the format. Stored as JSON text
     # (not JSONField) so it works on SQLite builds without the JSON1 extension.
@@ -173,8 +174,8 @@ class Notification(models.Model):
     KEEP_DAYS = 90
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="notifications")
-    title = models.CharField(max_length=255)
-    message = models.TextField()
+    title = LockedCharField(max_length=255)
+    message = LockedTextField()
     data = models.JSONField(default=dict, blank=True)
     is_read = models.BooleanField(default=False)
     # Set by the app for notifications it made itself (daily reminders, budget alerts),

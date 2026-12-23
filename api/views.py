@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
-from django.db.models import Sum, Q
+from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime, parse_date
@@ -23,6 +23,7 @@ from google.oauth2 import id_token as google_id_token
 from google.auth.transport import requests as google_requests
 
 from accounts.models import UserProfile
+from core.locked import add_up, search, totals_by
 from transactions.models import Transaction, Category, Budget, SavingsGoal
 from .authentication import APIToken
 from .decorators import api_login_required, api_readable_only, parse_json_body
@@ -340,7 +341,7 @@ class LogoutAPIView(View):
     def post(self, request):
         auth_header = request.META.get("HTTP_AUTHORIZATION", "")
         token_key = auth_header[7:].strip()
-        APIToken.objects.filter(key=token_key).delete()
+        APIToken.objects.filter(key=APIToken.digest(token_key)).delete()
         return JsonResponse({"message": "Logged out successfully."})
 
 
@@ -641,21 +642,15 @@ class DashboardAPIView(View):
         days_counted = today.day if is_current else days_in_month
 
         month_txns = Transaction.objects.filter(user=user, date__year=sel.year, date__month=sel.month)
-        income = month_txns.filter(type="income").aggregate(t=Sum("amount"))["t"] or Decimal("0")
-        expenses = month_txns.filter(type="expense").aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        income = add_up(month_txns.filter(type="income"))
+        expenses = add_up(month_txns.filter(type="expense"))
         avg_daily = (expenses / days_counted) if days_counted else Decimal("0")
 
         # Spending per day of the month, and per week (1–7, 8–14, …).
         daily_values = [0.0] * days_in_month
-        per_day = (
-            month_txns.filter(type="expense")
-            .values("date__date")
-            .annotate(t=Sum("amount"))
-        )
-        for row in per_day:
-            d = row["date__date"]
+        for (d,), spent in totals_by(month_txns.filter(type="expense"), "date__date"):
             if d and d.month == sel.month:
-                daily_values[d.day - 1] += float(row["t"] or 0)
+                daily_values[d.day - 1] += float(spent)
         week_labels, week_values = [], []
         for start in range(1, days_in_month + 1, 7):
             end = min(start + 6, days_in_month)
@@ -663,8 +658,8 @@ class DashboardAPIView(View):
             week_values.append(round(sum(daily_values[start - 1:end]), 2))
 
         # All-time balance
-        all_income = Transaction.objects.filter(user=user, type="income").aggregate(t=Sum("amount"))["t"] or Decimal("0")
-        all_expenses = Transaction.objects.filter(user=user, type="expense").aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        all_income = add_up(Transaction.objects.filter(user=user, type="income"))
+        all_expenses = add_up(Transaction.objects.filter(user=user, type="expense"))
         total_balance = all_income - all_expenses
 
         # Recent transactions: the latest overall for this month, that month's otherwise.
@@ -674,15 +669,10 @@ class DashboardAPIView(View):
         currency_symbol = profile.get_currency_symbol()
 
         # Chart data: expenses by category
-        cat_data = (
-            month_txns.filter(type="expense")
-            .values("category__name", "category__color")
-            .annotate(total=Sum("amount"))
-            .order_by("-total")[:8]
-        )
-        pie_labels = [d["category__name"] or "Other" for d in cat_data]
-        pie_values = [float(d["total"]) for d in cat_data]
-        pie_colors = [d["category__color"] or "#6366f1" for d in cat_data]
+        cat_data = totals_by(month_txns.filter(type="expense"), "category__name", "category__color")[:8]
+        pie_labels = [name or "Other" for (name, _), _ in cat_data]
+        pie_values = [float(spent) for _, spent in cat_data]
+        pie_colors = [color or "#6366f1" for (_, color), _ in cat_data]
 
         # Chart data: income vs expense for the 6 months up to the selected one
         bar_labels, bar_income, bar_expense = [], [], []
@@ -692,16 +682,14 @@ class DashboardAPIView(View):
             m += 1
             bar_labels.append(date(y, m, 1).strftime("%b"))
             mtxns = Transaction.objects.filter(user=user, date__year=y, date__month=m)
-            bar_income.append(float(mtxns.filter(type="income").aggregate(t=Sum("amount"))["t"] or 0))
-            bar_expense.append(float(mtxns.filter(type="expense").aggregate(t=Sum("amount"))["t"] or 0))
+            bar_income.append(float(add_up(mtxns.filter(type="income"))))
+            bar_expense.append(float(add_up(mtxns.filter(type="expense"))))
 
         # Chart data: 30-day spending trend (one query)
         first_day = today - timedelta(days=29)
-        trend = dict(
-            Transaction.objects.filter(user=user, type="expense", date__date__gte=first_day, date__date__lte=today)
-            .values_list("date__date")
-            .annotate(t=Sum("amount"))
-        )
+        trend = {d: spent for (d,), spent in totals_by(
+            Transaction.objects.filter(user=user, type="expense", date__date__gte=first_day, date__date__lte=today),
+            "date__date")}
         line_labels, line_values = [], []
         for i in range(29, -1, -1):
             d = today - timedelta(days=i)
@@ -936,9 +924,9 @@ def _generate_insights(user, today, current_income, current_expenses):
     insights = []
     prev_start = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
     prev_end = today.replace(day=1) - timedelta(days=1)
-    prev_expenses = Transaction.objects.filter(
+    prev_expenses = add_up(Transaction.objects.filter(
         user=user, type="expense", date__date__gte=prev_start, date__date__lte=prev_end
-    ).aggregate(t=Sum("amount"))["t"] or Decimal("0")
+    ))
 
     if prev_expenses > 0 and current_expenses > 0:
         change = ((current_expenses - prev_expenses) / prev_expenses) * 100
@@ -977,7 +965,7 @@ class TransactionListAPIView(View):
         # Filters
         q = request.GET.get("q", "")
         if q:
-            qs = qs.filter(Q(notes__icontains=q) | Q(category__name__icontains=q))
+            qs = search(qs, q, "notes", "category__name")
 
         txn_type = request.GET.get("type", "")
         if txn_type in ("income", "expense"):
@@ -1005,13 +993,12 @@ class TransactionListAPIView(View):
         qs_expenses = qs.filter(type="expense")
         qs_incomes = qs.filter(type="income")
         
-        from django.db.models import Sum
-        total_spend = qs_expenses.aggregate(t=Sum("amount"))["t"] or Decimal("0")
-        total_income = qs_incomes.aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        total_spend = add_up(qs_expenses)
+        total_income = add_up(qs_incomes)
         
         today = timezone.localdate()
         # Ensure we filter today's date in local time
-        today_spend = qs_expenses.filter(date__year=today.year, date__month=today.month, date__day=today.day).aggregate(t=Sum("amount"))["t"] or Decimal("0")
+        today_spend = add_up(qs_expenses.filter(date__year=today.year, date__month=today.month, date__day=today.day))
         
         avg_daily = Decimal("0")
         if show_all:
@@ -1285,9 +1272,9 @@ def _budget_to_dict(b):
 def _overall_budget(user, month_date):
     """The whole-month limit (0 = none) and what was spent in that month."""
     profile, _ = UserProfile.objects.get_or_create(user=user)
-    spent = Transaction.objects.filter(
+    spent = add_up(Transaction.objects.filter(
         user=user, type="expense", date__year=month_date.year, date__month=month_date.month
-    ).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    ))
     return {"amount": str(profile.monthly_budget), "spent": str(spent)}
 
 

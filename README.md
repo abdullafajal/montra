@@ -9,6 +9,7 @@ A modern, mobile-first Expense & Income Tracker built with Django and Tailwind C
 - **Budgets**: Set monthly budgets for categories.
 - **Savings Goals**: Track progress towards financial goals.
 - **Reports**: Detailed financial reports and exports (PDF/CSV).
+- **Locked entries**: private values are encrypted in the database; see [core/LOCKED.md](core/LOCKED.md).
 - **End-to-end encryption** (app, optional): entries are locked on the phone; see [vault/README.md](vault/README.md).
 - **PWA**: Installable on Android and iOS with offline support.
 - **Theme**: Dark/Light mode support (Material 3 Design).

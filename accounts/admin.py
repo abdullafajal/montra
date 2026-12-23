@@ -6,6 +6,7 @@ class UserProfileAdmin(admin.ModelAdmin):
     list_display = ("user", "currency", "theme", "email_reminders", "created_at")
     search_fields = ("user__username", "user__email")
     list_filter = ("currency", "theme", "email_reminders")
+    exclude = ("monthly_budget", "home_layout")  # private
 
 @admin.register(EmailVerificationToken)
 class EmailVerificationTokenAdmin(admin.ModelAdmin):

@@ -498,6 +498,7 @@ name = "montra"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "django" },
     { name = "django-pwa" },
     { name = "django-widget-tweaks" },
@@ -512,6 +513,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=44" },
     { name = "django", specifier = ">=5.1" },
     { name = "django-pwa", specifier = ">=2.0.1" },
     { name = "django-widget-tweaks", specifier = ">=0.13" },

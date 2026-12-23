@@ -6,13 +6,13 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db.models import Sum
 from django.http import HttpResponse
 from django.utils import timezone
 from django.views.generic import TemplateView, View
 from django.core.cache import cache
 
 from vault.guard import ReadableOnly
+from core.locked import add_up, totals_by
 from transactions.models import Transaction, Category
 
 
@@ -38,8 +38,8 @@ class ReportsView(ReadableOnly, LoginRequiredMixin, TemplateView):
         monthly_data = []
         for m in range(1, 13):
             txns = Transaction.objects.filter(user=user, date__year=year, date__month=m)
-            inc = txns.filter(type="income").aggregate(t=Sum("amount"))["t"] or Decimal("0")
-            exp = txns.filter(type="expense").aggregate(t=Sum("amount"))["t"] or Decimal("0")
+            inc = add_up(txns.filter(type="income"))
+            exp = add_up(txns.filter(type="expense"))
             monthly_data.append({
                 "month": date(year, m, 1).strftime("%b"),
                 "income": float(inc),
@@ -50,22 +50,19 @@ class ReportsView(ReadableOnly, LoginRequiredMixin, TemplateView):
             })
 
         # Top spending categories this year
-        top_cats_qs = (
-            Transaction.objects.filter(user=user, type="expense", date__year=year)
-            .values("category__name", "category__icon", "category__color")
-            .annotate(total=Sum("amount"))
-            .order_by("-total")[:10]
-        )
+        top_cats = totals_by(
+            Transaction.objects.filter(user=user, type="expense", date__year=year),
+            "category__name", "category__icon", "category__color")[:10]
 
         # Compute percentage for each category
-        max_total = float(top_cats_qs[0]["total"]) if top_cats_qs else 1
+        max_total = float(top_cats[0][1]) if top_cats else 1
         top_categories = []
-        for c in top_cats_qs:
-            name = c.get("category__name") or "Other"
-            icon = c.get("category__icon") or "category"
-            color = c.get("category__color") or "#C8E64A"
-            total = float(c.get("total") or 0)
-            
+        for (name, icon, color), spent in top_cats:
+            name = name or "Other"
+            icon = icon or "category"
+            color = color or "#C8E64A"
+            total = float(spent)
+
             top_categories.append({
                 "name": name,
                 "icon": icon,
@@ -278,8 +275,8 @@ class ExportPDFView(ReadableOnly, LoginRequiredMixin, View):
         if hasattr(user, 'userprofile'):
             sym = user.userprofile.get_currency_symbol()
 
-        income = txns.filter(type="income").aggregate(t=Sum("amount"))["t"] or 0
-        expense = txns.filter(type="expense").aggregate(t=Sum("amount"))["t"] or 0
+        income = add_up(txns.filter(type="income"))
+        expense = add_up(txns.filter(type="expense"))
         savings = income - expense
 
         elements.append(Paragraph(f"Summary — {period_label}", heading_style))

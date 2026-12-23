@@ -5,6 +5,7 @@ description = "Modern Expense & Income Tracker Web App"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "cryptography>=44",
     "django>=5.1",
     "django-widget-tweaks>=0.13",
     "reportlab>=4.1",

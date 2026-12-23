@@ -3,6 +3,8 @@ from django.db import models
 from django.contrib.auth.models import User
 from django.utils import timezone
 
+from core.locked import LockedCharField, LockedDecimalField, LockedFloatField, LockedTextField, add_up
+
 
 class Category(models.Model):
     ICON_CHOICES = [
@@ -54,16 +56,16 @@ class Transaction(models.Model):
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="transactions")
-    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    amount = LockedDecimalField(max_digits=12, decimal_places=2)
     type = models.CharField(max_length=7, choices=TYPE_CHOICES)
     category = models.ForeignKey(Category, on_delete=models.SET_NULL, null=True)
     date = models.DateTimeField(default=timezone.now)
     payment_method = models.CharField(max_length=10, choices=PAYMENT_CHOICES, default="cash")
-    notes = models.TextField(blank=True, default="")
+    notes = LockedTextField(blank=True, default="")
     # Where it was spent, when the person turned on "Save where I spend" in the app.
-    latitude = models.FloatField(null=True, blank=True)
-    longitude = models.FloatField(null=True, blank=True)
-    place = models.CharField(max_length=120, blank=True, default="")
+    latitude = LockedFloatField(null=True, blank=True)
+    longitude = LockedFloatField(null=True, blank=True)
+    place = LockedCharField(max_length=120, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -77,14 +79,14 @@ class Transaction(models.Model):
 class Budget(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="budgets")
     category = models.ForeignKey(Category, on_delete=models.CASCADE)
-    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    amount = LockedDecimalField(max_digits=12, decimal_places=2)
     month = models.DateField(help_text="The month this budget was last updated or applies to")
     # Copied into the next month automatically when that month starts.
     repeat = models.BooleanField(default=True)
     # When copied, last month's unspent money is added to the new month's amount.
     carry_over = models.BooleanField(default=False)
     # How much of [amount] came from last month (shown as "+₹500 carried").
-    carried = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    carried = LockedDecimalField(max_digits=12, decimal_places=2, default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -96,15 +98,13 @@ class Budget(models.Model):
 
     def get_spent(self):
         """Get total spent in this category for the budget's specific month."""
-        from django.db.models import Sum
-        total = Transaction.objects.filter(
+        return add_up(Transaction.objects.filter(
             user=self.user,
             category=self.category,
             type="expense",
             date__year=self.month.year,
             date__month=self.month.month,
-        ).aggregate(total=Sum("amount"))["total"]
-        return total or 0
+        ))
 
     def get_percentage(self):
         spent = float(self.get_spent())
@@ -126,9 +126,9 @@ class SavingsGoal(models.Model):
     ]
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="savings_goals")
-    name = models.CharField(max_length=100)
-    target_amount = models.DecimalField(max_digits=12, decimal_places=2)
-    current_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    name = LockedCharField(max_length=100)
+    target_amount = LockedDecimalField(max_digits=12, decimal_places=2)
+    current_amount = LockedDecimalField(max_digits=12, decimal_places=2, default=0)
     icon = models.CharField(max_length=30, choices=ICON_CHOICES, default="savings")
     color = models.CharField(max_length=7, default="#C8E64A")
     deadline = models.DateField(null=True, blank=True)
@@ -164,9 +164,11 @@ class SavingsGoal(models.Model):
 
 
 class SavingsTransaction(models.Model):
+    LOCKED_OWNER = "goal__user_id"
+
     goal = models.ForeignKey(SavingsGoal, on_delete=models.CASCADE, related_name="history")
-    amount = models.DecimalField(max_digits=12, decimal_places=2)
-    notes = models.CharField(max_length=255, blank=True)
+    amount = LockedDecimalField(max_digits=12, decimal_places=2)
+    notes = LockedCharField(max_length=255, blank=True)
     date = models.DateTimeField(auto_now_add=True)
 
     class Meta:

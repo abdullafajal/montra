@@ -143,7 +143,9 @@ class ActivateView(VaultView):
         Category.objects.filter(user=user, is_system=False).delete()
         # Made on the phone from entries ("Food: ₹200 left"); the phone keeps its own copy.
         Notification.objects.filter(user=user, client_ref__isnull=False).delete()
-        UserProfile.objects.filter(user=user).update(monthly_budget=0)
+        for profile in UserProfile.objects.filter(user=user):
+            profile.monthly_budget = 0
+            profile.save(update_fields=["monthly_budget"])
         vault.active = True
         vault.save(update_fields=["active"])
         return _status(user)
