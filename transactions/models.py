@@ -64,11 +64,18 @@ class Transaction(models.Model):
     latitude = models.FloatField(null=True, blank=True)
     longitude = models.FloatField(null=True, blank=True)
     place = models.CharField(max_length=120, blank=True, default="")
+    # The app's own id for this entry. When the app sends the same entry again (it never got
+    # our answer), it gets this one back instead of a second copy. Empty for web entries.
+    local_id = models.CharField(max_length=80, null=True, blank=True, default=None, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["-date", "-created_at"]
+        constraints = [
+            # NULLs are never equal, so entries without a local_id are not limited.
+            models.UniqueConstraint(fields=["user", "local_id"], name="unique_transaction_local_id"),
+        ]
 
     def __str__(self):
         return f"{self.type}: {self.amount} — {self.category}"

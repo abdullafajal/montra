@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
+from django.db import IntegrityError, transaction as db_transaction
 from django.db.models import Sum, Q
 from django.http import JsonResponse
 from django.utils import timezone
@@ -1067,6 +1068,31 @@ class TransactionListAPIView(View):
         data = parse_json_body(request)
         user = request.api_user
 
+        def answer(txn):
+            profile, _ = UserProfile.objects.get_or_create(user=user)
+            return JsonResponse(
+                {"transaction": _transaction_to_dict(txn, profile.get_currency_symbol())},
+                status=201,
+            )
+
+        # The app sends an entry again when our answer got lost (slow network, app closed).
+        # It is the same entry: give back the one that exists, as it is now. An edit made
+        # meanwhile comes separately, as a PUT.
+        local_id = str(data.get("local_id") or "").strip()[:80] or None
+
+        def already_saved():
+            if local_id is None:
+                return None
+            return (
+                Transaction.objects.select_related("category")
+                .filter(user=user, local_id=local_id)
+                .first()
+            )
+
+        existing = already_saved()
+        if existing is not None:
+            return answer(existing)
+
         errors = {}
         amount_str = data.get("amount", "")
         try:
@@ -1093,22 +1119,25 @@ class TransactionListAPIView(View):
         if errors:
             return JsonResponse({"errors": errors}, status=400)
 
-        txn = Transaction.objects.create(
-            user=user,
-            amount=amount,
-            type=txn_type,
-            category=category,
-            date=_parse_api_datetime(data.get("date")),
-            payment_method=data.get("payment_method", "cash"),
-            notes=data.get("notes", ""),
-            **_place_from(data),
-        )
-
-        profile, _ = UserProfile.objects.get_or_create(user=user)
-        return JsonResponse(
-            {"transaction": _transaction_to_dict(txn, profile.get_currency_symbol())},
-            status=201,
-        )
+        try:
+            with db_transaction.atomic():
+                txn = Transaction.objects.create(
+                    user=user,
+                    amount=amount,
+                    type=txn_type,
+                    category=category,
+                    date=_parse_api_datetime(data.get("date")),
+                    payment_method=data.get("payment_method", "cash"),
+                    notes=data.get("notes", ""),
+                    local_id=local_id,
+                    **_place_from(data),
+                )
+        except IntegrityError:
+            # Both copies arrived at the same moment; the other one was first.
+            txn = already_saved()
+            if txn is None:
+                raise
+        return answer(txn)
 
 
 @method_decorator(csrf_exempt, name="dispatch")
