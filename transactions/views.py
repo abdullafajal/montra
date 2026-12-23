@@ -14,6 +14,7 @@ from django.views.generic import (
 )
 from django.contrib import messages
 
+from vault.guard import ReadableOnly
 from .models import Transaction, Category, Budget, SavingsGoal
 from .forms import TransactionForm, CategoryForm, BudgetForm, SavingsGoalForm
 
@@ -21,7 +22,7 @@ from .forms import TransactionForm, CategoryForm, BudgetForm, SavingsGoalForm
 # ---------------------------------------------------------------------------
 # Dashboard
 # ---------------------------------------------------------------------------
-class DashboardView(LoginRequiredMixin, TemplateView):
+class DashboardView(ReadableOnly, LoginRequiredMixin, TemplateView):
     template_name = "transactions/dashboard.html"
 
     def get_context_data(self, **kwargs):
@@ -153,7 +154,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 # ---------------------------------------------------------------------------
 # Transaction CRUD
 # ---------------------------------------------------------------------------
-class TransactionListView(LoginRequiredMixin, ListView):
+class TransactionListView(ReadableOnly, LoginRequiredMixin, ListView):
     model = Transaction
     template_name = "transactions/transaction_list.html"
     context_object_name = "transactions"
@@ -233,7 +234,7 @@ class TransactionListView(LoginRequiredMixin, ListView):
         return ctx
 
 
-class TransactionCreateView(LoginRequiredMixin, CreateView):
+class TransactionCreateView(ReadableOnly, LoginRequiredMixin, CreateView):
     model = Transaction
     form_class = TransactionForm
     template_name = "transactions/transaction_form.html"
@@ -257,7 +258,7 @@ class TransactionCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class TransactionUpdateView(LoginRequiredMixin, UpdateView):
+class TransactionUpdateView(ReadableOnly, LoginRequiredMixin, UpdateView):
     model = Transaction
     form_class = TransactionForm
     template_name = "transactions/transaction_form.html"
@@ -276,7 +277,7 @@ class TransactionUpdateView(LoginRequiredMixin, UpdateView):
         return super().form_valid(form)
 
 
-class TransactionDeleteView(LoginRequiredMixin, DeleteView):
+class TransactionDeleteView(ReadableOnly, LoginRequiredMixin, DeleteView):
     model = Transaction
     template_name = "transactions/transaction_confirm_delete.html"
     success_url = reverse_lazy("transactions:list")
@@ -289,7 +290,7 @@ class TransactionDeleteView(LoginRequiredMixin, DeleteView):
         return super().form_valid(form)
 
 
-class QuickAddView(LoginRequiredMixin, CreateView):
+class QuickAddView(ReadableOnly, LoginRequiredMixin, CreateView):
     """AJAX quick-add endpoint."""
     model = Transaction
     form_class = TransactionForm
@@ -311,7 +312,7 @@ class QuickAddView(LoginRequiredMixin, CreateView):
 # ---------------------------------------------------------------------------
 # Categories
 # ---------------------------------------------------------------------------
-class CategoryListView(LoginRequiredMixin, ListView):
+class CategoryListView(ReadableOnly, LoginRequiredMixin, ListView):
     model = Category
     template_name = "transactions/category_list.html"
     context_object_name = "categories"
@@ -320,7 +321,7 @@ class CategoryListView(LoginRequiredMixin, ListView):
         return Category.objects.filter(Q(is_system=True) | Q(user=self.request.user))
 
 
-class CategoryCreateView(LoginRequiredMixin, CreateView):
+class CategoryCreateView(ReadableOnly, LoginRequiredMixin, CreateView):
     model = Category
     form_class = CategoryForm
     template_name = "transactions/category_form.html"
@@ -332,7 +333,7 @@ class CategoryCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class CategoryUpdateView(LoginRequiredMixin, UpdateView):
+class CategoryUpdateView(ReadableOnly, LoginRequiredMixin, UpdateView):
     model = Category
     form_class = CategoryForm
     template_name = "transactions/category_form.html"
@@ -342,7 +343,7 @@ class CategoryUpdateView(LoginRequiredMixin, UpdateView):
         return Category.objects.filter(user=self.request.user, is_system=False)
 
 
-class CategoryDeleteView(LoginRequiredMixin, DeleteView):
+class CategoryDeleteView(ReadableOnly, LoginRequiredMixin, DeleteView):
     model = Category
     template_name = "transactions/category_confirm_delete.html"
     success_url = reverse_lazy("transactions:category_list")
@@ -354,7 +355,7 @@ class CategoryDeleteView(LoginRequiredMixin, DeleteView):
 # ---------------------------------------------------------------------------
 # Budgets
 # ---------------------------------------------------------------------------
-class BudgetListView(LoginRequiredMixin, ListView):
+class BudgetListView(ReadableOnly, LoginRequiredMixin, ListView):
     model = Budget
     template_name = "transactions/budget_list.html"
     context_object_name = "budgets"
@@ -363,7 +364,7 @@ class BudgetListView(LoginRequiredMixin, ListView):
         return Budget.objects.filter(user=self.request.user)
 
 
-class BudgetCreateView(LoginRequiredMixin, CreateView):
+class BudgetCreateView(ReadableOnly, LoginRequiredMixin, CreateView):
     model = Budget
     form_class = BudgetForm
     template_name = "transactions/budget_form.html"
@@ -382,7 +383,7 @@ class BudgetCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class BudgetUpdateView(LoginRequiredMixin, UpdateView):
+class BudgetUpdateView(ReadableOnly, LoginRequiredMixin, UpdateView):
     model = Budget
     form_class = BudgetForm
     template_name = "transactions/budget_form.html"
@@ -397,7 +398,7 @@ class BudgetUpdateView(LoginRequiredMixin, UpdateView):
         return kwargs
 
 
-class BudgetDeleteView(LoginRequiredMixin, DeleteView):
+class BudgetDeleteView(ReadableOnly, LoginRequiredMixin, DeleteView):
     model = Budget
     template_name = "transactions/budget_confirm_delete.html"
     success_url = reverse_lazy("transactions:budget_list")
@@ -409,7 +410,7 @@ class BudgetDeleteView(LoginRequiredMixin, DeleteView):
 # ---------------------------------------------------------------------------
 # Savings Goals
 # ---------------------------------------------------------------------------
-class SavingsListView(LoginRequiredMixin, ListView):
+class SavingsListView(ReadableOnly, LoginRequiredMixin, ListView):
     model = SavingsGoal
     template_name = "transactions/savings_list.html"
     context_object_name = "goals"
@@ -418,7 +419,7 @@ class SavingsListView(LoginRequiredMixin, ListView):
         return SavingsGoal.objects.filter(user=self.request.user)
 
 
-class SavingsCreateView(LoginRequiredMixin, CreateView):
+class SavingsCreateView(ReadableOnly, LoginRequiredMixin, CreateView):
     model = SavingsGoal
     form_class = SavingsGoalForm
     template_name = "transactions/savings_form.html"
@@ -430,7 +431,7 @@ class SavingsCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
-class SavingsUpdateView(LoginRequiredMixin, UpdateView):
+class SavingsUpdateView(ReadableOnly, LoginRequiredMixin, UpdateView):
     model = SavingsGoal
     form_class = SavingsGoalForm
     template_name = "transactions/savings_form.html"
@@ -440,7 +441,7 @@ class SavingsUpdateView(LoginRequiredMixin, UpdateView):
         return SavingsGoal.objects.filter(user=self.request.user)
 
 
-class SavingsDeleteView(LoginRequiredMixin, DeleteView):
+class SavingsDeleteView(ReadableOnly, LoginRequiredMixin, DeleteView):
     model = SavingsGoal
     template_name = "transactions/savings_confirm_delete.html"
     success_url = reverse_lazy("transactions:savings_list")
@@ -449,7 +450,7 @@ class SavingsDeleteView(LoginRequiredMixin, DeleteView):
         return SavingsGoal.objects.filter(user=self.request.user)
 
 
-class SavingsAddMoneyView(LoginRequiredMixin, View):
+class SavingsAddMoneyView(ReadableOnly, LoginRequiredMixin, View):
     """Add money to a savings goal via POST."""
 
     def post(self, request, pk):

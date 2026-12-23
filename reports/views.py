@@ -12,10 +12,11 @@ from django.utils import timezone
 from django.views.generic import TemplateView, View
 from django.core.cache import cache
 
+from vault.guard import ReadableOnly
 from transactions.models import Transaction, Category
 
 
-class ReportsView(LoginRequiredMixin, TemplateView):
+class ReportsView(ReadableOnly, LoginRequiredMixin, TemplateView):
     template_name = "reports/reports.html"
 
     def get(self, request, *args, **kwargs):
@@ -143,7 +144,7 @@ def _filter_by_period(qs, period, today=None, start_date=None, end_date=None):
         return qs, "All Time"
 
 
-class ExportCSVView(LoginRequiredMixin, View):
+class ExportCSVView(ReadableOnly, LoginRequiredMixin, View):
     def get(self, request):
         period = request.GET.get("period", "all")
         start_date = request.GET.get("start_date")
@@ -173,7 +174,7 @@ class ExportCSVView(LoginRequiredMixin, View):
         return response
 
 
-class ExportPDFView(LoginRequiredMixin, View):
+class ExportPDFView(ReadableOnly, LoginRequiredMixin, View):
     # Project theme colors (Montra Bold Light)
     BG_COLOR = "#FFFFFF"       # Main page background
     SURFACE = "#F4F4F5"        # Card / Table background

@@ -25,7 +25,7 @@ from google.auth.transport import requests as google_requests
 from accounts.models import UserProfile
 from transactions.models import Transaction, Category, Budget, SavingsGoal
 from .authentication import APIToken
-from .decorators import api_login_required, parse_json_body
+from .decorators import api_login_required, api_readable_only, parse_json_body
 
 
 # ---------------------------------------------------------------------------
@@ -619,7 +619,7 @@ class DashboardAPIView(View):
     so far for this month, every day for a past month.
     """
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def get(self, request):
         import calendar
 
@@ -818,7 +818,7 @@ class NotificationListAPIView(View):
             "unread_count": qs.filter(is_read=False).count(),
         })
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def post(self, request):
         from accounts.models import Notification
         from django.utils.dateparse import parse_datetime
@@ -899,7 +899,7 @@ class NotificationDeleteAPIView(View):
 class ReportAPIView(View):
     """GET /api/reports/ — yearly report data."""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def get(self, request):
         from reports.views import ReportsView
         user = request.api_user
@@ -969,7 +969,7 @@ class TransactionListAPIView(View):
     """GET /api/transactions/ — list with filters.
        POST /api/transactions/ — create new transaction."""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def get(self, request):
         user = request.api_user
         qs = Transaction.objects.filter(user=user).select_related("category").order_by("-date", "-created_at")
@@ -1062,7 +1062,7 @@ class TransactionListAPIView(View):
             "avg_daily": str(avg_daily),
         })
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def post(self, request):
         data = parse_json_body(request)
         user = request.api_user
@@ -1115,7 +1115,7 @@ class TransactionListAPIView(View):
 class TransactionDetailAPIView(View):
     """PUT/DELETE /api/transactions/<id>/"""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def get(self, request, pk):
         try:
             txn = Transaction.objects.select_related("category").get(pk=pk, user=request.api_user)
@@ -1125,7 +1125,7 @@ class TransactionDetailAPIView(View):
         profile, _ = UserProfile.objects.get_or_create(user=request.api_user)
         return JsonResponse({"transaction": _transaction_to_dict(txn, profile.get_currency_symbol())})
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def put(self, request, pk):
         try:
             txn = Transaction.objects.get(pk=pk, user=request.api_user)
@@ -1167,7 +1167,7 @@ class TransactionDetailAPIView(View):
         profile, _ = UserProfile.objects.get_or_create(user=request.api_user)
         return JsonResponse({"transaction": _transaction_to_dict(txn, profile.get_currency_symbol())})
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def delete(self, request, pk):
         try:
             txn = Transaction.objects.get(pk=pk, user=request.api_user)
@@ -1197,7 +1197,7 @@ class CategoryListAPIView(View):
             "currency_symbol": profile.get_currency_symbol()
         })
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def post(self, request):
         data = parse_json_body(request)
         user = request.api_user
@@ -1232,7 +1232,7 @@ class CategoryListAPIView(View):
 class CategoryDetailAPIView(View):
     """DELETE /api/categories/<id>/ — delete a user category."""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def put(self, request, pk):
         try:
             category = Category.objects.get(pk=pk, user=request.api_user, is_system=False)
@@ -1252,7 +1252,7 @@ class CategoryDetailAPIView(View):
         category.save()
         return JsonResponse({"category": _category_to_dict(category)})
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def delete(self, request, pk):
         try:
             category = Category.objects.get(pk=pk, user=request.api_user, is_system=False)
@@ -1295,7 +1295,7 @@ def _overall_budget(user, month_date):
 class BudgetListAPIView(View):
     """GET /api/budgets/ — list budgets with spent info."""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def get(self, request):
         user = request.api_user
         budgets = Budget.objects.filter(user=user).select_related("category")
@@ -1332,7 +1332,7 @@ class BudgetListAPIView(View):
             "currency_symbol": profile.get_currency_symbol()
         })
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def post(self, request):
         data = parse_json_body(request)
         user = request.api_user
@@ -1374,11 +1374,11 @@ class BudgetListAPIView(View):
 class OverallBudgetAPIView(View):
     """GET/PUT /api/budgets/overall/ — one spending limit for the whole month (0 = none)."""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def get(self, request):
         return JsonResponse({"overall": _overall_budget(request.api_user, timezone.localdate().replace(day=1))})
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def put(self, request):
         data = parse_json_body(request)
         try:
@@ -1438,7 +1438,7 @@ class HomeLayoutAPIView(View):
 class BudgetDetailAPIView(View):
     """DELETE /api/budgets/<id>/"""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def delete(self, request, pk):
         try:
             budget = Budget.objects.get(pk=pk, user=request.api_user)
@@ -1456,7 +1456,7 @@ class BudgetDetailAPIView(View):
 class SavingsListAPIView(View):
     """GET /api/savings/ — list savings goals."""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def get(self, request):
         user = request.api_user
         goals = SavingsGoal.objects.filter(user=user)
@@ -1466,7 +1466,7 @@ class SavingsListAPIView(View):
             "currency_symbol": profile.get_currency_symbol()
         })
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def post(self, request):
         data = parse_json_body(request)
         user = request.api_user
@@ -1508,7 +1508,7 @@ class SavingsListAPIView(View):
 class SavingsAddMoneyAPIView(View):
     """POST /api/savings/<id>/add-money/"""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def post(self, request, pk):
         try:
             goal = SavingsGoal.objects.get(pk=pk, user=request.api_user)
@@ -1534,7 +1534,7 @@ class SavingsAddMoneyAPIView(View):
 class SavingsDetailAPIView(View):
     """GET/PUT/DELETE /api/savings/<id>/"""
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def get(self, request, pk):
         try:
             goal = SavingsGoal.objects.get(pk=pk, user=request.api_user)
@@ -1542,7 +1542,7 @@ class SavingsDetailAPIView(View):
             return JsonResponse({"error": "Goal not found."}, status=404)
         return JsonResponse({"goal": _saving_goal_to_dict(goal)})
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def put(self, request, pk):
         try:
             goal = SavingsGoal.objects.get(pk=pk, user=request.api_user)
@@ -1569,7 +1569,7 @@ class SavingsDetailAPIView(View):
         goal.save()
         return JsonResponse({"goal": _saving_goal_to_dict(goal)})
 
-    @method_decorator(api_login_required)
+    @method_decorator(api_readable_only)
     def delete(self, request, pk):
         try:
             goal = SavingsGoal.objects.get(pk=pk, user=request.api_user)

@@ -31,6 +31,20 @@ def api_login_required(view_func):
     return wrapper
 
 
+def api_readable_only(view_func):
+    """api_login_required, and refuses when this person's entries are end-to-end encrypted:
+    those go through /api/vault/ and are never readable here."""
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+        from vault.guard import locked_response
+        from vault.models import is_locked
+
+        if is_locked(request.api_user):
+            return locked_response()
+        return view_func(request, *args, **kwargs)
+    return api_login_required(wrapper)
+
+
 def parse_json_body(request):
     """Parse JSON from request body, return dict or empty dict."""
     try:

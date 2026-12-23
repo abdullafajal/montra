@@ -1,5 +1,5 @@
 """API URL configuration for Espere."""
-from django.urls import path
+from django.urls import include, path
 from . import views
 from .views import GoogleLoginAPIView
 from core.views import ContactCaptchaAPIView, ContactSubmitAPIView, AppVersionAPIView
@@ -56,6 +56,9 @@ urlpatterns = [
 
     # Home layout (kept so a reinstall shows the same Home)
     path("home-layout/", views.HomeLayoutAPIView.as_view(), name="home_layout"),
+
+    # End-to-end encrypted entries
+    path("vault/", include("vault.urls")),
 
     # Savings
     path("savings/", views.SavingsListAPIView.as_view(), name="savings_list"),

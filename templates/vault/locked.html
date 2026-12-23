@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Encrypted{% endblock %}
+{% block content %}
+<div class="max-w-md mx-auto text-center py-16 px-4">
+    <div class="w-20 h-20 bg-mn-accent rounded-full flex items-center justify-center mx-auto mb-6">
+        <span class="material-symbols-outlined text-[#1A1A1A]" style="font-size:36px;">lock</span>
+    </div>
+    <h1 class="text-2xl font-bold text-mn-text dark:text-mn-text-dark mb-2">Open the Espere app to see your entries</h1>
+    <p class="text-mn-muted dark:text-mn-muted-dark">You turned on end-to-end encryption, so only your phone can read them. This website can't. Split groups still work here.</p>
+</div>
+{% endblock %}

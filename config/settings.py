@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     "core",
     "accounts",
     "transactions",
+    "vault",
     "reports",
     "split_expense",
     "api",
