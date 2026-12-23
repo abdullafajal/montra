@@ -68,6 +68,8 @@ class ProfileForm(forms.ModelForm):
             self.fields["first_name"].initial = self.user.first_name
             self.fields["last_name"].initial = self.user.last_name
             self.fields["email"].initial = self.user.email
+            # Never proven to be theirs, so it could be someone else's: not changeable here.
+            self.fields["email"].disabled = True
 
     def save(self, commit=True):
         profile = super().save(commit=False)

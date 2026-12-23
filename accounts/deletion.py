@@ -13,17 +13,24 @@ from django.utils import timezone
 GRACE = timedelta(days=30)
 
 
+def sign_out_everywhere(user):
+    """Ends the app login on every phone."""
+    from accounts.models import DeviceToken
+    from api.authentication import APIToken
+
+    APIToken.objects.filter(user=user).delete()
+    DeviceToken.objects.filter(user=user).delete()
+
+
 def request_deletion(user):
     """Starts the 30 days and signs the person out on every device. Returns the deletion date."""
-    from accounts.models import DeviceToken, UserProfile
-    from api.authentication import APIToken
+    from accounts.models import UserProfile
 
     profile, _ = UserProfile.objects.get_or_create(user=user)
     if profile.delete_requested_at is None:
         profile.delete_requested_at = timezone.now()
         profile.save(update_fields=["delete_requested_at"])
-    APIToken.objects.filter(user=user).delete()
-    DeviceToken.objects.filter(user=user).delete()
+    sign_out_everywhere(user)
     return profile.delete_requested_at + GRACE
 
 

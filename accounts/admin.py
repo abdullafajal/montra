@@ -9,17 +9,17 @@ class UserProfileAdmin(admin.ModelAdmin):
 
 @admin.register(EmailVerificationToken)
 class EmailVerificationTokenAdmin(admin.ModelAdmin):
-    list_display = ("user", "token", "attempt_count", "last_sent_at", "created_at")
-    search_fields = ("user__username", "user__email", "token")
+    list_display = ("user", "attempt_count", "wrong_tries", "last_sent_at", "created_at")
+    search_fields = ("user__username", "user__email")
     list_filter = ("attempt_count",)
-    readonly_fields = ("token",)
+    exclude = ("token",)  # whoever sees the code can open the account
 
 @admin.register(PasswordResetToken)
 class PasswordResetTokenAdmin(admin.ModelAdmin):
-    list_display = ("user", "token", "attempt_count", "last_sent_at", "created_at")
-    search_fields = ("user__username", "user__email", "token")
+    list_display = ("user", "attempt_count", "wrong_tries", "last_sent_at", "created_at")
+    search_fields = ("user__username", "user__email")
     list_filter = ("attempt_count",)
-    readonly_fields = ("token",)
+    exclude = ("token",)  # whoever sees the code can open the account
 
 from .models import DeviceToken
 

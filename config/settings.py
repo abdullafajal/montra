@@ -227,3 +227,9 @@ CSRF_COOKIE_SECURE = True
 
 SESSION_COOKIE_SAMESITE = 'None'
 SESSION_COOKIE_SECURE = True
+
+# "Sign in with Google" tokens are accepted only when they were made for these (the app's serverClientId).
+GOOGLE_CLIENT_IDS = [c.strip() for c in os.environ.get(
+    "GOOGLE_CLIENT_IDS",
+    "1057401697979-6vf6j5fu21ufaiqqh5tfj36l4na40a89.apps.googleusercontent.com",
+).split(",") if c.strip()]

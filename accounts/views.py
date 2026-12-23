@@ -1,6 +1,7 @@
 """Accounts views — Auth, Profile, Email Verification & Password Reset."""
 import threading
 
+from django.http import Http404
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import login, logout
 from django.contrib.auth.hashers import make_password
@@ -18,6 +19,7 @@ from .forms import (
     RegisterForm, LoginForm, ProfileForm,
     ResendVerificationForm, ForgotPasswordForm, SetNewPasswordForm,
 )
+from .deletion import sign_out_everywhere
 from .models import UserProfile, EmailVerificationToken, PasswordResetToken
 
 
@@ -93,9 +95,17 @@ class RegisterView(View):
         return render(request, "accounts/register.html", {"form": form})
 
 
+def _live_code(model, token):
+    """The code a web link carries, or 404 when it is wrong or too old."""
+    code = get_object_or_404(model, token=token)
+    if not code.usable:
+        raise Http404("This link has expired.")
+    return code
+
+
 class VerifyEmailView(View):
     def get(self, request, token):
-        verification = get_object_or_404(EmailVerificationToken, token=token)
+        verification = _live_code(EmailVerificationToken, token)
         user = verification.user
         user.is_active = True
         user.save()
@@ -141,15 +151,8 @@ class ResendVerificationView(View):
                         )
                         return redirect("accounts:resend_verification")
 
-                    # If cooldown passed, reset attempts
-                    if token.attempt_count >= EmailVerificationToken.MAX_ATTEMPTS:
-                        token.attempt_count = 0
-
-                    # Regenerate token and increment attempt
                     import uuid
-                    token.token = uuid.uuid4()
-                    token.attempt_count += 1
-                    token.save()
+                    token.renew(uuid.uuid4())
                 else:
                     token = EmailVerificationToken.objects.create(user=user)
 
@@ -258,15 +261,8 @@ class ForgotPasswordView(View):
                         )
                         return redirect("accounts:forgot_password")
 
-                    # If cooldown passed, reset attempts
-                    if token.attempt_count >= PasswordResetToken.MAX_ATTEMPTS:
-                        token.attempt_count = 0
-
-                    # Regenerate token and increment attempt
                     import uuid
-                    token.token = uuid.uuid4()
-                    token.attempt_count += 1
-                    token.save()
+                    token.renew(uuid.uuid4())
                 else:
                     token = PasswordResetToken.objects.create(user=user)
 
@@ -285,19 +281,20 @@ class ForgotPasswordView(View):
 
 class ResetPasswordConfirmView(View):
     def get(self, request, token):
-        reset_token = get_object_or_404(PasswordResetToken, token=token)
+        reset_token = _live_code(PasswordResetToken, token)
         return render(request, "accounts/reset_password_confirm.html", {
             "form": SetNewPasswordForm(),
             "token": token,
         })
 
     def post(self, request, token):
-        reset_token = get_object_or_404(PasswordResetToken, token=token)
+        reset_token = _live_code(PasswordResetToken, token)
         form = SetNewPasswordForm(request.POST)
         if form.is_valid():
             user = reset_token.user
             user.password = make_password(form.cleaned_data["password1"])
             user.save()
+            sign_out_everywhere(user)
             reset_token.delete()
             messages.success(request, "Password reset successful! You can now log in.")
             return redirect("accounts:login")
